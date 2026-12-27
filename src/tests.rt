@@ -13,7 +13,7 @@ use json::Value;
 use http::{HeaderMap, Limits, Method, Request, Response, StatusCode, Uri, Version, Wire};
 
 use crate::{
-    api, call, routes, serve_until, with, Answered, Body, Call, Caller, Form, FromForm,
+    api, call, routes, serve_until, with, Answered, Body, Call, Caller, Form, FromCaptures, FromForm,
     FromRequest, HttpError, IntoResponse, Json, JsonText, Operation, Parameter, Path, Query, ServeConfig, State, Stopping, Stream,
 };
 
@@ -300,6 +300,18 @@ fn a_service_describes_itself() {
     assert_eq!(filter, [("type", false), ("done", false)]);
     let types = shown(&Value::Object(api.types().to_map()));
     assert!(types.contains(r#""description":"What others see.""#), "{types}");
+}
+
+#[test]
+fn three_values_in_a_path_keep_their_order() {
+    type Three = (u32, String, i64);
+    let mut types = json::Types::new();
+    let shown: Vec<_> = <Three as FromCaptures>::schemas(&mut types).iter().map(|one| json::to_string(one).unwrap()).collect();
+    assert_eq!(shown, [r#"{"type":"integer"}"#, r#"{"type":"string"}"#, r#"{"type":"integer"}"#]);
+    let captures = ["1", "a", "-2"].map(str::to_string);
+    assert_eq!(<Three as FromCaptures>::from_captures(&captures), Some((1, "a".to_string(), -2)));
+    assert_eq!(<Three as FromCaptures>::from_captures(&captures[..2]), None);
+    assert_eq!(<Three as FromCaptures>::COUNT, 3);
 }
 
 /// Headers that a check asks for.

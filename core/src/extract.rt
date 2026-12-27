@@ -216,20 +216,3 @@ fn json_from_body(body: &[u8]) -> Result<Json<Value>, Response> {
         Err(_) => Err(error_response(StatusCode::BAD_REQUEST, "invalid JSON")),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn three_values_keep_their_order() {
-        type Three = (u32, String, i64);
-        let mut types = Types::new();
-        let shown: Vec<_> = <Three as FromCaptures>::schemas(&mut types).iter().map(|one| json::to_string(one).unwrap()).collect();
-        assert_eq!(shown, [r#"{"type":"integer"}"#, r#"{"type":"string"}"#, r#"{"type":"integer"}"#]);
-        let captures = ["1", "a", "-2"].map(str::to_string);
-        assert_eq!(<Three as FromCaptures>::from_captures(&captures), Some((1, "a".to_string(), -2)));
-        assert_eq!(<Three as FromCaptures>::from_captures(&captures[..2]), None);
-        assert_eq!(<Three as FromCaptures>::COUNT, 3);
-    }
-}
