@@ -100,6 +100,10 @@ fn echo_key(headers: HeaderMap) -> Json<Task> {
     echo(headers, Json(Task { title: "nothing".to_string(), done: false }))
 }
 
+fn own_id(headers: HeaderMap) -> String {
+    headers.get("x-request-id").unwrap_or("none").to_string()
+}
+
 fn hello(Path(name): Path<String>, State(app): State<App>) -> String {
     format!("{} {name}", app.greeting)
 }
@@ -192,6 +196,7 @@ routes! { App {
     GET "/six" => six,
     GET "/report" public => report,
     GET "/who" public => who,
+    GET "/id" public => own_id,
     POST "/measure" public => measure,
     GET "/large" public => large,
     GET "/echo" public => echo_key,
@@ -273,7 +278,8 @@ fn a_service_describes_itself() {
     assert_eq!(rename.body, Some(reference));
     let find = |id: &str| api.operations().iter().find(|operation| operation.id() == id).unwrap();
     assert_eq!(find("getHealth").summary, "Whether the process answers");
-    assert!(find("getHealth").public);
+    let health = find("getHealth");
+    assert!(health.public && !health.websocket && !health.files);
     let shown = |schema: &Value| json::to_string(schema).unwrap();
     let path: Vec<_> = find("getListsList").path_values().into_iter().map(|(name, schema)| (name, shown(&schema))).collect();
     let integer = r#"{"type":"integer"}"#.to_string();
@@ -425,6 +431,9 @@ fn replies_become_responses() {
     let plain = "ok".into_response();
     assert_eq!(plain.headers().get("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(text(&StatusCode::NO_CONTENT.into_response()), (204, String::new()));
+    let (mut types, mut about) = (json::Types::new(), Operation::new("GET", "/"));
+    <JsonText<Task> as IntoResponse>::describe(&mut about, &mut types);
+    assert_eq!(about.answer, Some(<Task as json::Schema>::schema(&mut types)));
     let vouched = JsonText::<Task>::trusted("{}".to_string()).into_response();
     assert_eq!(vouched.headers().get("content-type"), Some("application/json"));
     let task = Json(Task { title: "a".to_string(), done: true }).into_response();
@@ -499,6 +508,13 @@ fn one_connection_answers_many_requests() {
     let (_, head) = body.split_once("\r\n\r\nok").unwrap();
     assert!(head.contains("Content-Length: 2\r\n") && head.contains("Connection: close\r\n"));
     assert!(head.ends_with("\r\n\r\n"));
+}
+
+#[test]
+fn a_handler_sees_the_id_that_the_answer_has() {
+    let answer = exchange(ServeConfig::new(), "GET /id HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    let (head, id) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(id.len() >= 16 && head.contains(&format!("x-request-id: {id}")), "{answer}");
 }
 
 #[test]
