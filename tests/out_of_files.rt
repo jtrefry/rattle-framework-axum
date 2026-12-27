@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+
+//! A server that may open no more files. This is a program of its own, because
+//! it takes every file that the process may open.
+
+#![dialect(Rust)]
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
+
+use axum::{routes, serve_until, ServeConfig, Stopping};
+
+struct App;
+
+fn hello() -> &'static str {
+    "hello"
+}
+
+routes! { App {
+    GET "/" public => hello,
+} }
+
+#[test]
+fn a_server_goes_on_after_it_could_open_no_more_files() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stopping = Stopping::new();
+    let heard = stopping.clone();
+    let serving = thread::spawn(move || serve_until(listener, App, heard, ServeConfig::new()));
+
+    let mut files = Vec::new();
+    while let Ok(file) = File::open("/dev/null") {
+        files.push(file);
+    }
+    // Room for this end of a connection, and none for the server's.
+    files.pop();
+    let early = TcpStream::connect(address).unwrap();
+    thread::sleep(Duration::from_millis(200));
+    drop(early);
+    drop(files);
+
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.ends_with("hello"), "{answer}");
+    stopping.stop();
+    serving.join().unwrap().unwrap();
+}
