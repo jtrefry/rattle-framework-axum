@@ -37,6 +37,10 @@ pub struct ServeConfig {
     pub websocket_idle: Duration,
 }
 
+/// How long to wait before the next accept when the system has no room for
+/// another connection.
+const NO_ROOM: Duration = Duration::from_millis(100);
+
 /// How long a client may go on sending after its answer.
 const LINGER: Duration = Duration::from_secs(2);
 
@@ -121,6 +125,15 @@ pub fn serve_until<A: Service>(
         let (stream, from) = match listener.accept() {
             Ok(opened) => opened,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            // The connections that are open go on, and make room as they close.
+            Err(error) if is_short_of_room(&error) => {
+                if stopping.is_stopping() {
+                    break;
+                }
+                log(&format!("cannot accept a connection now: {error}"));
+                pause(NO_ROOM);
+                continue;
+            }
             Err(error) => return Err(error),
         };
         if stopping.is_stopping() {
@@ -148,6 +161,13 @@ pub fn serve_until<A: Service>(
         pause(Duration::from_millis(20));
     }
     Ok(())
+}
+
+/// Whether an accept failed because the process or the system has too many files
+/// open, or too little memory. That passes, so it is no reason to stop.
+fn is_short_of_room(error: &io::Error) -> bool {
+    // ENOMEM, ENFILE, EMFILE and ENOBUFS.
+    matches!(error.raw_os_error(), Some(12 | 23 | 24 | 105))
 }
 
 fn wake_when_stopping(address: SocketAddr, stopping: Stopping) {

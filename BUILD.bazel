@@ -26,6 +26,27 @@ rattle_test(
     proved = False,
 )
 
+# Apart from the other tests, because it takes every file that a process may open.
+rattle_library(
+    name = "out_of_files",
+    const_eval = True,
+    root = "tests/out_of_files.rt",
+    srcs = ["tests/out_of_files.rt"],
+    proved = False,
+    deps = [
+        ":axum",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "out_of_files_test",
+    const_eval = True,
+    size = "small",
+    crate = ":out_of_files",
+    proved = False,
+)
+
 rattle_library(
     name = "axum_unproved",
     const_eval = True,
