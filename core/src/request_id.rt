@@ -72,6 +72,7 @@ mod tests {
     fn rejects_an_empty_or_quoted_id() {
         assert!(!valid_request_id(""));
         assert!(!valid_request_id("bad\"id"));
+        assert!(valid_request_id(&"a".repeat(128)) && !valid_request_id(&"a".repeat(129)));
         let id = request_id(&request_with(Some("")));
         assert!(valid_request_id(&id));
     }

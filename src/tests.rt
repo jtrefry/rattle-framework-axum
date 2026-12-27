@@ -4,6 +4,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use json::Value;
 use http::{HeaderMap, Limits, Method, Request, Response, StatusCode, Uri, Version, Wire};
 
 use crate::{
-    api, call, routes, serve_until, with, Answered, Body, Call, Caller, Form, FromForm,
+    api, call, routes, serve_until, with, Answered, Body, Call, Caller, Form, FromCaptures, FromForm,
     FromRequest, HttpError, IntoResponse, Json, JsonText, Operation, Parameter, Path, Query, ServeConfig, State, Stopping, Stream,
 };
 
@@ -75,9 +76,32 @@ fn health() -> &'static str {
     "ok"
 }
 
+/// Whether [`slow`] has come to its end. Only one test calls it.
+static SLOW_IS_DONE: AtomicBool = AtomicBool::new(false);
+
 fn slow() -> &'static str {
     thread::sleep(Duration::from_millis(400));
+    SLOW_IS_DONE.store(true, Ordering::SeqCst);
     "done"
+}
+
+/// More than the buffers of a connection hold.
+fn large() -> String {
+    "x".repeat(32_000_000)
+}
+
+/// A task that says which key and which JSON the call had.
+fn echo(headers: HeaderMap, Json(task): Json<Task>) -> Json<Task> {
+    let key = headers.get("authorization").unwrap_or("no key");
+    Json(Task { title: format!("{key}: {}", task.title), done: task.done })
+}
+
+fn echo_key(headers: HeaderMap) -> Json<Task> {
+    echo(headers, Json(Task { title: "nothing".to_string(), done: false }))
+}
+
+fn own_id(headers: HeaderMap) -> String {
+    headers.get("x-request-id").unwrap_or("none").to_string()
 }
 
 fn hello(Path(name): Path<String>, State(app): State<App>) -> String {
@@ -172,7 +196,13 @@ routes! { App {
     GET "/six" => six,
     GET "/report" public => report,
     GET "/who" public => who,
+    GET "/id" public => own_id,
     POST "/measure" public => measure,
+    GET "/large" public => large,
+    GET "/echo" public => echo_key,
+    POST "/echo" public => echo,
+    PUT "/echo" public => echo,
+    POST "/act" public => echo_key,
 } }
 
 fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> Request {
@@ -248,9 +278,14 @@ fn a_service_describes_itself() {
     assert_eq!(rename.body, Some(reference));
     let find = |id: &str| api.operations().iter().find(|operation| operation.id() == id).unwrap();
     assert_eq!(find("getHealth").summary, "Whether the process answers");
+    let health = find("getHealth");
+    assert!(health.public && !health.websocket && !health.files);
     let shown = |schema: &Value| json::to_string(schema).unwrap();
     let path: Vec<_> = find("getListsList").path_values().into_iter().map(|(name, schema)| (name, shown(&schema))).collect();
-    assert_eq!(path, [("list", r#"{"type":"integer"}"#.to_string())]);
+    let integer = r#"{"type":"integer"}"#.to_string();
+    assert_eq!(path, [("list", integer.clone())]);
+    let both: Vec<_> = find("getSumAB").path_values().into_iter().map(|(name, schema)| (name, shown(&schema))).collect();
+    assert_eq!(both, [("a", integer.clone()), ("b", integer)]);
     let values = |all: &[Parameter]| -> Vec<(&'static str, bool, String, String)> {
         all.iter().map(|one| (one.name, one.required, one.summary.clone(), shown(&one.schema))).collect()
     };
@@ -260,8 +295,23 @@ fn a_service_describes_itself() {
     ];
     assert_eq!(values(&find("getSearch").query), search);
     assert_eq!(values(&find("postSubscribe").form), search);
+    // A list may be empty and a box unchecked, so neither has to be sent.
+    let filter: Vec<_> = find("getListsList").query.iter().map(|one| (one.name, one.required)).collect();
+    assert_eq!(filter, [("type", false), ("done", false)]);
     let types = shown(&Value::Object(api.types().to_map()));
     assert!(types.contains(r#""description":"What others see.""#), "{types}");
+}
+
+#[test]
+fn three_values_in_a_path_keep_their_order() {
+    type Three = (u32, String, i64);
+    let mut types = json::Types::new();
+    let shown: Vec<_> = <Three as FromCaptures>::schemas(&mut types).iter().map(|one| json::to_string(one).unwrap()).collect();
+    assert_eq!(shown, [r#"{"type":"integer"}"#, r#"{"type":"string"}"#, r#"{"type":"integer"}"#]);
+    let captures = ["1", "a", "-2"].map(str::to_string);
+    assert_eq!(<Three as FromCaptures>::from_captures(&captures), Some((1, "a".to_string(), -2)));
+    assert_eq!(<Three as FromCaptures>::from_captures(&captures[..2]), None);
+    assert_eq!(<Three as FromCaptures>::COUNT, 3);
 }
 
 /// Headers that a check asks for.
@@ -393,8 +443,15 @@ fn replies_become_responses() {
     let plain = "ok".into_response();
     assert_eq!(plain.headers().get("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(text(&StatusCode::NO_CONTENT.into_response()), (204, String::new()));
+    let (mut types, mut about) = (json::Types::new(), Operation::new("GET", "/"));
+    <JsonText<Task> as IntoResponse>::describe(&mut about, &mut types);
+    assert_eq!(about.answer, Some(<Task as json::Schema>::schema(&mut types)));
     let vouched = JsonText::<Task>::trusted("{}".to_string()).into_response();
     assert_eq!(vouched.headers().get("content-type"), Some("application/json"));
+    let task = Json(Task { title: "a".to_string(), done: true }).into_response();
+    assert_eq!(task.headers().get("content-type"), Some("application/json"));
+    let text_too = "ok".to_string().into_response();
+    assert_eq!(text_too.headers().get("content-type"), Some("text/plain; charset=utf-8"));
     let reply = with("ok").header("X-Took", "3").cookie(http::SetCookie::new("a", "1")).into_response();
     assert_eq!(reply.headers().get("x-took"), Some("3"));
     assert!(reply.headers().get("set-cookie").unwrap().starts_with("a=1;"));
@@ -466,6 +523,13 @@ fn one_connection_answers_many_requests() {
 }
 
 #[test]
+fn a_handler_sees_the_id_that_the_answer_has() {
+    let answer = exchange(ServeConfig::new(), "GET /id HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    let (head, id) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(id.len() >= 16 && head.contains(&format!("x-request-id: {id}")), "{answer}");
+}
+
+#[test]
 fn a_call_says_which_address_it_came_from() {
     // What the caller claims about itself changes nothing.
     let asked = "GET /who HTTP/1.1\r\nHost: localhost\r\nX-Real-IP: 192.0.2.9\r\nX-Forwarded-For: 192.0.2.9\r\nConnection: close\r\n\r\n";
@@ -502,7 +566,7 @@ fn bad_and_slow_requests_are_refused() {
     config.limits = Limits::with_caps(32, 1024);
     let body = exchange(config, "GET /health HTTP/1.1\r\nHost: a\r\nX-Long: abcdefghijklmnopqrstuvwxyz\r\n\r\n");
     assert!(body.starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
-    assert!(body.contains("\"error\"") && body.contains("x-request-id:"));
+    assert!(body.contains("\"error\"") && body.contains("x-request-id:") && body.contains("Connection: close\r\n"));
     assert!(exchange(quick(150), "").starts_with("HTTP/1.1 408 Request Timeout\r\n"));
 
     let (server, _serving) = start(quick(300));
@@ -538,6 +602,11 @@ fn a_long_body_is_refused_only_after_the_caller_is_known() {
     assert!(body.starts_with("HTTP/1.1 401 Unauthorized\r\n") && body.contains("Connection: close\r\n"), "{body}");
     let body = exchange(small(), &put("X-Me: ana\r\n", &long));
     assert!(body.starts_with("HTTP/1.1 413 Payload Too Large\r\n") && body.contains("Connection: close\r\n"), "{body}");
+    // One that is as long as the limit is read, and one byte more is not.
+    for (body, status) in [("{\"title\":\"abc\" }", 422), ("{\"title\":\"abcd\" }", 413)] {
+        let answer = exchange(small(), &put("X-Me: ana\r\n", body));
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{} bytes: {answer}", body.len());
+    }
     // What follows is the rest of the body, and never read as a request.
     let hidden = format!("{}GET /health HTTP/1.1\r\nHost: a\r\n\r\n", "x".repeat(30));
     let body = exchange(small(), &put("X-Me: ana\r\n", &hidden));
@@ -611,7 +680,30 @@ fn extra_connections_get_503() {
     let (server, _serving) = start(config);
     let _held = connect(&server);
     thread::sleep(Duration::from_millis(50));
-    assert!(rest(&mut connect(&server)).starts_with("HTTP/1.1 503 Service Unavailable\r\n"));
+    let busy = rest(&mut connect(&server));
+    assert!(busy.starts_with("HTTP/1.1 503 Service Unavailable\r\n") && busy.contains("Connection: close\r\n"), "{busy}");
+}
+
+/// A client that asks and never reads would hold its connection for ever.
+#[test]
+fn a_client_that_does_not_read_its_answer_is_cut_off() {
+    let mut config = quick(300);
+    config.max_connections = 1;
+    let (server, _serving) = start(config);
+    let mut lazy = connect(&server);
+    lazy.write_all(b"GET /large HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
+    let ask = || {
+        let mut stream = connect(&server);
+        let _ = stream.write_all(b"GET /health HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+        rest(&mut stream)
+    };
+    thread::sleep(Duration::from_millis(50));
+    assert!(ask().starts_with("HTTP/1.1 503 "), "the lazy client has the only place");
+    let started = Instant::now();
+    while !ask().starts_with("HTTP/1.1 200 ") {
+        assert!(started.elapsed() < Duration::from_secs(5), "it still has it");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -624,6 +716,8 @@ fn stopping_waits_for_answers_and_not_for_idle_connections() {
     let stopped = Instant::now();
     server.stopping.stop();
     serving.join().unwrap();
+    // A program ends here. So the handler must have come to its end before.
+    assert!(SLOW_IS_DONE.load(Ordering::SeqCst), "it did not wait for the answer");
     assert!(stopped.elapsed() < Duration::from_secs(5));
     assert!(rest(&mut asking).ends_with("done"));
 }
@@ -642,4 +736,55 @@ fn a_remote_api_answers_with_types_and_refuses_with_its_own_words() {
     assert_eq!(api.get::<Task>("/health").map(|_| ()).unwrap_err().status().as_u16(), 503);
     let unset = crate::Remote::new("", "key");
     assert!(!unset.is_set() && unset.health().is_err());
+    assert!(api.is_set());
+}
+
+#[test]
+fn a_remote_api_gets_the_key_and_the_json() {
+    let (server, _serving) = start(ServeConfig::new());
+    let api = crate::Remote::new(&format!("http://127.0.0.1:{}", server.port), "secret");
+    let task = Task { title: "ship".to_string(), done: true };
+    let said = |answer: Result<Task, HttpError>| answer.map(|task| (task.title, task.done)).unwrap();
+    assert_eq!(said(api.post("/echo", &task)), ("Bearer secret: ship".to_string(), true));
+    assert_eq!(said(api.put("/echo", &task)), ("Bearer secret: ship".to_string(), true));
+    assert_eq!(said(api.get("/echo")), ("Bearer secret: nothing".to_string(), false));
+    assert_eq!(said(api.act("/act")), ("Bearer secret: nothing".to_string(), false));
+    // A key that would add a header is not sent, and neither is the call.
+    let odd = crate::Remote::new(&format!("http://127.0.0.1:{}", server.port), "a\r\nX-Me: ada");
+    assert_eq!(odd.get::<Task>("/echo").map(|_| ()).unwrap_err().status().as_u16(), 503);
+}
+
+#[test]
+fn a_remote_api_has_limits() {
+    let (server, _serving) = start(ServeConfig::new());
+    let url = format!("http://127.0.0.1:{}", server.port);
+    let small = crate::Remote::with_limits(&url, "key", Limits::with_caps(8192, 1000), Duration::from_secs(5));
+    assert!(small.health().is_ok());
+    assert_eq!(small.get::<String>("/large").unwrap_err().status().as_u16(), 503);
+    // One that takes the call and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let hasty = crate::Remote::with_limits(&url, "key", Limits::new(), Duration::from_millis(200));
+    let started = Instant::now();
+    assert_eq!(hasty.health().unwrap_err().status().as_u16(), 503);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn each_error_has_its_status() {
+    for (error, status) in [
+        (HttpError::bad_request("a"), 400),
+        (HttpError::unauthorized("a"), 401),
+        (HttpError::forbidden("a"), 403),
+        (HttpError::not_found("a"), 404),
+        (HttpError::conflict("a"), 409),
+        (HttpError::too_many("a"), 429),
+        (HttpError::internal("a"), 500),
+        (HttpError::unavailable("a"), 503),
+    ] {
+        assert_eq!((error.status().as_u16(), error.message()), (status, "a"));
+        let response = error.into_response();
+        assert_eq!(response.headers().get("content-type"), Some("application/json"));
+        assert_eq!(text(&response), (status, r#"{"error":"a"}"#.to_string()));
+    }
 }

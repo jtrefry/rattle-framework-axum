@@ -12,7 +12,8 @@
 - Use the Rust dialect and Bazel. Start each file with `SPDX-License-Identifier: MIT`. Put no copyright notice of our own on anything, and keep every notice of an outside project.
 - Return `Result` from IO and handlers. Map errors to HTTP responses.
 - Bound header and body reads.
-- Write unit tests and integration tests. A change is done when `bazel test //...` and `refused/check.sh` pass.
+- Write unit tests and integration tests. A change is done when `bazel test //...`, `refused/check.sh` and `scripts/check_stop.py bazel-bin/tasks bazel-bin/more` pass.
+- `examples/tasks.rt` and `examples/more.rt` have the samples of `README.md`. CI fails if they differ.
 - Point the README at [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api).
 - Local Bazel builds use sibling clones under the parent folder. Publish with a git tag.
 - A handler is a plain function of extractors that returns `Result<Json<T>, HttpError>`. Do not add wrappers or build JSON text by hand.

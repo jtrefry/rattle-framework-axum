@@ -78,5 +78,6 @@ mod tests {
         let pairs = parse_query(Some("q=caf%C3%A9&r=%zz"));
         assert_eq!(pairs[0].1, "caf\u{e9}");
         assert_eq!(pairs[1].1, "%zz");
+        assert_eq!(parse_query(Some("q=caf%c3%a9%2f%2F"))[0].1, "caf\u{e9}//");
     }
 }

@@ -139,7 +139,7 @@ mod tests {
     fn the_compiler_counts_captures_as_the_router_does() {
         for (pattern, count) in [
             ("/", 0), ("/a/b", 0), ("/{a}", 1), ("/a/{b}/c/{d}", 2), ("{a}/{b}/", 2), ("/file-{id}", 0), ("/{id}.txt", 0),
-            ("/{", 0), ("/}{", 0), ("//{a}//", 1), ("/{}", 1),
+            ("/{", 0), ("/}{", 0), ("//{a}//", 1), ("/{}", 1), ("/{a/b", 0), ("/a}/b", 0),
         ] {
             assert_eq!(captures_in(pattern), count, "{pattern}");
             assert_eq!(capture_count(pattern), count, "{pattern}");
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_route_behind_another_cannot_run() {
-        let routes = ["GET /", "GET /{file}", "GET /health", "POST /health", "GET /a/{b}", "GET /a/{c}", "GET /x", "GET /x"];
+        let routes = ["GET /", "GET /{file}", "GET /health", "POST /health", "GET /a/{b}", "GET /a/{c}", "GET /x", "GET /x", "PUT /a", "PUT /b", "DELETE /x", "DELETE /x"];
         for (route, runs) in [
             ("GET /", true),
             ("GET /{file}", true),
@@ -191,6 +191,9 @@ mod tests {
             ("GET /a/{b}", true),
             ("GET /a/{c}", false),
             ("GET /x", false),
+            ("PUT /a", true),
+            ("PUT /b", true),
+            ("DELETE /x", false),
         ] {
             assert_eq!(can_run(&routes, route), runs, "{route}");
         }
