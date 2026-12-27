@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+
+//! The app in README.md, with the two parts that it leaves out at the end.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::net::SocketAddr;
+use std::process::ExitCode;
+
+use axum::{routes, HttpError, Json, Path, ServeConfig, State};
+use json::{FromJson, Schema, ToJson};
+use session::SignedIn;
+
+use crate::storage::Tasks;
+
+/// The app's state.
+#[derive(Clone)]
+struct App {
+    tasks: Tasks,
+}
+
+#[derive(FromJson, ToJson, Schema)]
+struct Task {
+    /// What to do.
+    title: String,
+    done: bool,
+}
+
+fn health() -> &'static str {
+    "ok"
+}
+
+fn update(
+    SignedIn(me): SignedIn<String>,
+    Path(id): Path<String>,
+    State(app): State<App>,
+    Json(task): Json<Task>,
+) -> Result<Json<Task>, HttpError> {
+    app.tasks.save(&me, &id, task).map(Json).ok_or_else(|| HttpError::not_found("no such task"))
+}
+
+routes! { App {
+    /// Whether the process answers
+    GET "/health" public => health,
+    /// Change a task
+    PUT "/tasks/{id}" => update,
+} }
+
+fn main() -> ExitCode {
+    let address = SocketAddr::from(([127, 0, 0, 1], 8080));
+    axum::exit(axum::run(App { tasks: Tasks::new() }, address, ServeConfig::new()))
+}
+
+/// Tasks in memory. An app would keep them with `rattle-framework-store`.
+mod storage {
+    use std::sync::Arc;
+
+    use axum::Mutex;
+
+    use crate::Task;
+
+    #[derive(Clone)]
+    pub struct Tasks {
+        /// Who did what to which task, last.
+        changes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Tasks {
+        pub fn new() -> Tasks {
+            Tasks { changes: Arc::new(Mutex::new(Vec::new())) }
+        }
+
+        /// Only tasks 1 to 9 exist.
+        pub fn save(&self, me: &str, id: &str, task: Task) -> Option<Task> {
+            id.parse::<u8>().ok().filter(|id| (1..=9).contains(id))?;
+            self.changes.lock().push(format!("{me} changed {id}"));
+            Some(task)
+        }
+    }
+}
+
+/// This stands for `rattle-framework-session`, which is built on this library,
+/// so this library cannot use it. Here you are whoever `X-Me` names.
+mod session {
+    use axum::http::Response;
+    use axum::json::Types;
+    use axum::{Call, Caller, FromRequest, HttpError, Operation};
+
+    pub struct SignedIn<A>(pub A);
+
+    impl<A> Caller for SignedIn<A> {}
+
+    impl<S> FromRequest<S> for SignedIn<String> {
+        fn from_request(call: &mut Call, _state: &S) -> Result<SignedIn<String>, Response> {
+            match call.headers().get("x-me") {
+                Some(name) => Ok(SignedIn(name.to_string())),
+                None => Err(HttpError::unauthorized("sign in").into()),
+            }
+        }
+
+        fn describe(operation: &mut Operation, _types: &mut Types) {
+            operation.caller = Some("cookie");
+        }
+    }
+}

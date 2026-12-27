@@ -87,4 +87,25 @@ mod tests {
         assert!(!same_origin(&request(Method::Put, &[("Sec-Fetch-Site", "cross-site")])));
         assert!(!same_origin(&request(Method::Post, &[("Sec-Fetch-Site", "same-site"), ("Origin", "https://app.test")])));
     }
+
+    /// Browsers send `Origin: null` for a page in a sandbox. It is no address,
+    /// and must not match a `Host` that is empty or says the same.
+    #[test]
+    fn an_origin_that_is_no_address_matches_nothing() {
+        let from = |origin: &str, host: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.append("Origin", origin).unwrap();
+            if let Some(host) = host {
+                headers.append("Host", host).unwrap();
+            }
+            same_origin_headers(&headers)
+        };
+        assert!(from("https://app.test", Some("APP.test")) && from("http://app.test:8080", Some("app.test:8080")));
+        for (origin, host) in [
+            ("null", Some("")), ("null", Some("null")), ("https://", Some("")), ("", Some("")), ("ftp://app.test", Some("app.test")),
+            ("app.test", Some("app.test")), ("https://app.test", None), ("https://app.test", Some("")), ("https://app.test:81", Some("app.test")),
+        ] {
+            assert!(!from(origin, host), "{origin:?} for {host:?}");
+        }
+    }
 }

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+
+//! The other samples in README.md. This is also the program that
+//! `scripts/check_stop.py` tells to stop.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::net::SocketAddr;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use axum::{ServeConfig, Stop};
+
+/// Run a check before every request.
+mod checked {
+    use axum::http::Response;
+    use axum::{routes, Call, HttpError, Path};
+    use base::Mutex;
+
+    use crate::Me;
+
+    pub struct App {
+        pub banned: Mutex<Vec<String>>,
+    }
+
+    impl App {
+        fn is_banned(&self, name: &str) -> bool {
+            self.banned.lock().iter().any(|banned| banned == name)
+        }
+    }
+
+    fn note(Me(me): Me, Path(id): Path<String>) -> String {
+        format!("{me} {id}")
+    }
+
+    routes! { App, [axum::refuse_cross_site, refuse_banned] {
+        GET "/notes/{id}" => note,
+    } }
+
+    fn refuse_banned(app: &App, call: &mut Call) -> Option<Response> {
+        let name = call.headers().get("x-name")?;
+        app.is_banned(name).then(|| HttpError::unavailable("come back later").into())
+    }
+}
+
+/// Send a response in parts.
+mod parts {
+    use std::time::Duration;
+
+    use axum::http::{Response, StatusCode};
+    use axum::{routes, Answered, HttpError, State, Stream};
+
+    #[derive(Clone)]
+    pub struct App {
+        pub rows: usize,
+    }
+
+    impl App {
+        fn rows(&self) -> Vec<String> {
+            (0..self.rows).map(|row| format!("row {row}\n")).collect()
+        }
+    }
+
+    fn report(State(app): State<App>, stream: Stream) -> Result<Answered, HttpError> {
+        let mut parts = stream.start(Response::new(StatusCode::OK, Vec::new()))?;
+        for row in app.rows() {
+            parts.send(row.as_bytes())?;
+        }
+        parts.finish()
+    }
+
+    fn slow() -> &'static str {
+        base::pause(Duration::from_millis(1000));
+        "done"
+    }
+
+    routes! { App {
+        GET "/report" public => report,
+        GET "/slow" public => slow,
+    } }
+}
+
+/// Whoever `X-Me` names.
+struct Me(String);
+
+impl axum::Caller for Me {}
+
+impl<S> axum::FromRequest<S> for Me {
+    fn from_request(call: &mut axum::Call, _state: &S) -> Result<Me, axum::http::Response> {
+        match call.headers().get("x-me") {
+            Some(name) => Ok(Me(name.to_string())),
+            None => Err(axum::HttpError::unauthorized("sign in").into()),
+        }
+    }
+
+    fn describe(_operation: &mut axum::Operation, _types: &mut axum::json::Types) {}
+}
+
+/// Serve [`parts`] on port 8081 and [`checked`] on 8082, until a signal comes.
+fn start() -> std::io::Result<()> {
+    // First of all, since it fails once there is another thread.
+    let stop = Stop::on_signals()?;
+    axum::spawn(|| {
+        let app = checked::App { banned: base::Mutex::new(vec!["eve".to_string()]) };
+        let listener = std::net::TcpListener::bind("127.0.0.1:8082");
+        if let Ok(listener) = listener {
+            let _ = axum::serve_until(listener, app, axum::Stopping::new(), ServeConfig::new());
+        }
+    });
+    let mut config = ServeConfig::new();
+    config.timeout = Duration::from_secs(5);
+    axum::run_until(stop, parts::App { rows: 3 }, SocketAddr::from(([127, 0, 0, 1], 8081)), config)
+}
+
+fn main() -> ExitCode {
+    axum::exit(start())
+}

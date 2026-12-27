@@ -41,7 +41,17 @@ This app has a health check that anyone can call, and a route that changes a tas
 #![dialect(Rust)]
 #![never_panics]
 
+use std::net::SocketAddr;
+use std::process::ExitCode;
+
+use axum::{routes, HttpError, Json, Path, ServeConfig, State};
+use json::{FromJson, Schema, ToJson};
+use session::SignedIn;
+
+use crate::storage::Tasks;
+
 /// The app's state.
+#[derive(Clone)]
 struct App {
     tasks: Tasks,
 }
@@ -58,7 +68,7 @@ fn health() -> &'static str {
 }
 
 fn update(
-    SignedIn(me): SignedIn,
+    SignedIn(me): SignedIn<String>,
     Path(id): Path<String>,
     State(app): State<App>,
     Json(task): Json<Task>,
@@ -74,7 +84,8 @@ routes! { App {
 } }
 
 fn main() -> ExitCode {
-    axum::exit(axum::run(App::new(), address, ServeConfig::new()))
+    let address = SocketAddr::from(([127, 0, 0, 1], 8080));
+    axum::exit(axum::run(App { tasks: Tasks::new() }, address, ServeConfig::new()))
 }
 ```
 
@@ -232,7 +243,7 @@ Rattle does not have a package registry yet, so your app has to list the folder 
 
 This is one of the small libraries that make up [rattle-framework](https://github.com/jtrefry/rattle-framework). Its documentation explains [the goals](https://github.com/jtrefry/rattle-framework/blob/main/docs/goals.md), [how the libraries fit together](https://github.com/jtrefry/rattle-framework/blob/main/docs/dependencies.md), and [every feature you can use today](https://github.com/jtrefry/rattle-framework/blob/main/docs/features.md).
 
-To work on this library, start with [AGENTS.md](AGENTS.md). Run the tests with `bazel test //...` and `refused/check.sh` on x86-64 Linux.
+To work on this library, start with [AGENTS.md](AGENTS.md). Run the tests with `bazel test //...`, `refused/check.sh` and `scripts/check_stop.py bazel-bin/tasks bazel-bin/more` on x86-64 Linux.
 
 The snake at the top is Emberheart, one of the rare ones to be found in [Rattle Trail](https://github.com/jtrefry/rattle-trail).
 
