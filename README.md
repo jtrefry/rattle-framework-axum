@@ -208,15 +208,19 @@ If the handler stops in the middle, the connection closes and the browser can te
 
 ## Add it to your app
 
-If you created your app with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md), run this in the app's folder:
+This library's Bazel module is `rattle_framework_axum`. [Start an app](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) explains the shared ways to add a library: the script, a clone, or the unofficial community registry.
+
+### How do I add it with the script?
+
+If you created your app with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md), the script adds this library and any other libraries that it needs. Run this in the app's folder:
 
 ```sh
 python3 libs/rattle-framework/scripts/app.py add axum
 ```
 
-It also adds any other libraries that this one needs.
+### How do I add it by hand?
 
-If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_framework_axum//:axum` to the `deps` in `BUILD.bazel`:
+If you set up your app by hand, clone this library next to the other libraries. This library needs `rattle-framework-base`, `rattle-framework-http`, and `rattle-framework-json`. Add this to `MODULE.bazel`, and add `@rattle_framework_axum//:axum` to the `deps` in `BUILD.bazel`. Add the other modules in the same way:
 
 ```
 bazel_dep(name = "rattle_framework_axum")
@@ -226,7 +230,7 @@ local_path_override(
 )
 ```
 
-For the shared registry and clone instructions, see [Start an app](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md). This library's module is `rattle_framework_axum`. Add entries for `rattle-framework-base`, `rattle-framework-http` and `rattle-framework-json` in the same way.
+For the shared clone and registry instructions, see [Start an app](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md).
 
 ## See it in a real game
 
