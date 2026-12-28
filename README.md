@@ -25,6 +25,8 @@ You write one function for each route, and one table that lists all the routes. 
 
 The names follow Rust's popular [`axum`](https://docs.rs/axum) library, so they look familiar to many people and AI agents. The main difference is the table of routes, which the compiler checks here.
 
+This library is an independent project. It is not affiliated with [tokio-rs/axum](https://github.com/tokio-rs/axum).
+
 **Building an app?** Start with a framework: [rattle-framework-web](https://github.com/jtrefry/rattle-framework-web) for websites, or [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api) for JSON APIs. This library is one of the parts they are built from, and you can also use it on its own.
 
 ## Why it is built this way
