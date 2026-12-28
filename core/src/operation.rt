@@ -37,7 +37,8 @@ pub struct Operation {
     pub messages: Option<(Value, Value)>,
     /// Anybody may call it.
     pub public: bool,
-    /// How its caller signs in, such as `bearer`.
+    /// How its caller signs in: `bearer`, `cookie`, or the name of the header
+    /// that your own type reads, such as `X-Key`.
     pub caller: Option<&'static str>,
     /// Schemas of the values its handler takes from the path, in order.
     pub captures: Vec<Value>,
