@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#add-it-to-your-app">Add it to your app</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
+  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#how-do-i-add-this-library-to-my-app">How do I add this library to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
 </p>
 
 ## The design
@@ -206,7 +206,7 @@ If the handler stops in the middle, the connection closes and the browser can te
 - **A framework** can wrap `routes!` in its own macro, to add its checks in front. [rattle-framework-web](https://github.com/jtrefry/rattle-framework-web) and [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api) both do.
 - `axum::api::<App>()` returns the list of routes with their types. [rattle-framework-typescript](https://github.com/jtrefry/rattle-framework-typescript) uses it to write a client.
 
-## Add it to your app
+## How do I add this library to my app?
 
 This library's Bazel module is `rattle_framework_axum`. [Start an app](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) explains the shared ways to add a library: the script, a clone, or the unofficial community registry.
 
