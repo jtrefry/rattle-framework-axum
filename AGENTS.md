@@ -14,6 +14,7 @@
 - Bound header and body reads.
 - **A refusal says what would work.** A `405` has an `Allow` header with the methods of that path. A test checks the header, not only the status.
 - What a caller sends and we write into a log or an answer has a contract that says exactly what is accepted. `valid_request_id` is the model, with `core/specs/Lib.antt`.
+- **An error of one connection must never end the server.** `serve_until` only returns an error if the listener itself does not work.
 - Write unit tests and integration tests. A change is done when `bazel test //...`, `refused/check.sh` and `scripts/check_stop.py bazel-bin/tasks bazel-bin/more` pass.
 - `examples/tasks.rt` and `examples/more.rt` have the samples of `README.md`. CI fails if they differ.
 - Point the README at [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api).

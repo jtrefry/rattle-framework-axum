@@ -720,6 +720,25 @@ fn a_client_that_does_not_read_its_answer_is_cut_off() {
 }
 
 #[test]
+fn an_accept_that_fails_does_not_end_the_server() {
+    // Accept fails on this listener whenever nobody is waiting to connect.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = Server { port, stopping: Stopping::new() };
+    let heard = server.stopping.clone();
+    let serving = thread::spawn(move || serve_until(listener, app(), heard, ServeConfig::new()));
+    for _ in 0..2 {
+        thread::sleep(Duration::from_millis(150));
+        let mut stream = connect(&server);
+        stream.write_all(b"GET /health HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+        assert!(rest(&mut stream).ends_with("ok"));
+    }
+    server.stopping.stop();
+    serving.join().unwrap().unwrap();
+}
+
+#[test]
 fn stopping_waits_for_answers_and_not_for_idle_connections() {
     let (server, serving) = start(ServeConfig::new());
     let _idle = connect(&server);
