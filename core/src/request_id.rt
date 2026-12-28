@@ -17,12 +17,14 @@ pub fn request_id(request: &Request) -> String {
 }
 
 /// True when `value` is a short visible request ID.
-pub fn valid_request_id(value: &str) -> bool {
+pub fn valid_request_id(value: &str) -> bool
+    ensures { result ≡ true ↔ specs.IsRequestId value.now }
+{
     !value.is_empty()
         && value.len() <= 128
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_graphic() && byte != b'"')
+            .all(|byte| -> bool ensures { result ≡ specs.is_visible byte } { byte.is_ascii_graphic() && byte != b'"' })
 }
 
 /// Mint a request ID from random bytes, or from the time.
