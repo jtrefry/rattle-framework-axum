@@ -8,8 +8,10 @@
 //! What a handler works with is in `axum-core`, which add-ons are built on, and
 //! has the same names here.
 //!
-//! The whole library is proved not to panic. An app with `#![never_panics]`
-//! is too, handlers included, since [`routes!`] calls each one directly.
+//! The whole library is proved not to panic, except for two checks that
+//! [`routes!`] runs in the compiler, to stop a build. An app with
+//! `#![never_panics]` is proved too, handlers included, since [`routes!`] calls
+//! each one directly.
 
 #![dialect(Rust)]
 #![never_panics]

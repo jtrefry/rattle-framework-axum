@@ -1,0 +1,24 @@
+-- SPDX-License-Identifier: MIT
+
+from RattleGenerated.Prelude use ThisTarget
+mod RequestIds {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.axum_core.specs use is_visible
+from Rattle.core.specs.Lemmas.Traits.Listing use all_pass, items
+use Rattle.axum_core.crate.needs {𝓁} as needs
+from std.Logic use inl, inr
+
+pub request_id-valid_request_id-returns : needs.request_id-valid_request_id-returns-goal
+request_id-valid_request_id-returns k =
+    elim k.after-if-not-is_empty.branch [
+      | inl way ↦
+          let each = all_pass {test = is_visible} way.all.ensures.value (items way.bytes.ensures.value) grind in
+          grind (each, k.is_empty.ensures.value)
+      | inr way ↦ elim way.not-then-not-is_empty.branch [
+          | inl empty ↦ grind (k.is_empty.ensures.value, empty.if-not-is_empty.is)
+          | inr (inl long) ↦ grind (long.len.ensures.value, long.if-len-le128.is)
+          | inr (inr other) ↦
+              let each =
+                all_pass {test = is_visible} other.all.ensures.value (items other.bytes.ensures.value) grind in
+              grind (each, other.if-all.is)
+        ]
+    ]

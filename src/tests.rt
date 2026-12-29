@@ -246,6 +246,17 @@ fn routes_find_their_handlers() {
 }
 
 #[test]
+fn a_method_that_is_not_allowed_is_told_which_ones_are() {
+    let allowed = |method, path| {
+        let response = call(&app(), &request(method, path, &[], ""));
+        (response.status().as_u16(), response.headers().get("allow").map(str::to_string))
+    };
+    assert_eq!(allowed(Method::Post, "/health"), (405, Some("GET, HEAD".to_string())));
+    assert_eq!(allowed(Method::Post, "/tasks/7"), (405, Some("PUT".to_string())));
+    assert_eq!(allowed(Method::Get, "/missing"), (404, None));
+}
+
+#[test]
 fn a_route_that_is_not_public_needs_its_caller_first() {
     // The body is wrong too, but the caller is checked before it.
     assert_eq!(put_task(&[], "nonsense"), (401, r#"{"error":"sign in"}"#.to_string()));
@@ -410,6 +421,8 @@ fn a_stranger_cannot_find_out_which_routes_there_are() {
     assert_eq!(ask(Method::Get, "/notes", &key), (200, "secret".to_string()));
     assert_eq!(ask(Method::Get, "/nowhere", &key).0, 404);
     assert_eq!(ask(Method::Post, "/notes", &key).0, 405);
+    let hidden = call(&Checked, &request(Method::Post, "/notes", &[], ""));
+    assert_eq!(hidden.headers().get("allow"), None, "it says that there is a route");
 }
 
 #[test]
@@ -704,6 +717,25 @@ fn a_client_that_does_not_read_its_answer_is_cut_off() {
         assert!(started.elapsed() < Duration::from_secs(5), "it still has it");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn an_accept_that_fails_does_not_end_the_server() {
+    // Accept fails on this listener whenever nobody is waiting to connect.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = Server { port, stopping: Stopping::new() };
+    let heard = server.stopping.clone();
+    let serving = thread::spawn(move || serve_until(listener, app(), heard, ServeConfig::new()));
+    for _ in 0..2 {
+        thread::sleep(Duration::from_millis(150));
+        let mut stream = connect(&server);
+        stream.write_all(b"GET /health HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+        assert!(rest(&mut stream).ends_with("ok"));
+    }
+    server.stopping.stop();
+    serving.join().unwrap().unwrap();
 }
 
 #[test]

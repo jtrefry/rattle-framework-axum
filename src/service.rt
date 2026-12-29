@@ -105,17 +105,17 @@ macro_rules! routes {
 
         impl $crate::Routes for $state {
             fn route(&self, call: &mut $crate::Call) -> $crate::http::Response {
-                let mut path_fits = false;
+                let mut methods: Vec<&str> = Vec::new();
                 $(
                     if call.fits($path) {
-                        path_fits = true;
                         if call.asks($crate::method!($method)) {
                             return $crate::who!($($access)?; $crate::found::<$state, _, _>(&$handler))
                                 .answer::<$state>(call, self, $path);
                         }
+                        methods.push($crate::method!($method));
                     }
                 )*
-                call.missing(path_fits)
+                call.missing(&methods)
             }
         }
 

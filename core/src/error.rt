@@ -20,7 +20,9 @@ pub struct HttpError {
 
 impl HttpError {
     /// Any status. Prefer the named ones below.
-    pub fn new(status: StatusCode, message: &str) -> HttpError {
+    pub fn new(status: StatusCode, message: &str) -> HttpError
+        ensures { (result.status ≡ status) × (result.message ≡ message.now) }
+    {
         HttpError { status, message: message.to_string() }
     }
 
@@ -65,12 +67,16 @@ impl HttpError {
     }
 
     /// The status.
-    pub fn status(&self) -> StatusCode {
+    pub fn status(&self) -> StatusCode
+        ensures { result ≡ self.now.status }
+    {
         self.status
     }
 
     /// The message.
-    pub fn message(&self) -> &str {
+    pub fn message(&self) -> &str
+        ensures { result.now ≡ self.now.message }
+    {
         &self.message
     }
 }

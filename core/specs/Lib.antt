@@ -1,0 +1,18 @@
+-- SPDX-License-Identifier: MIT
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Char use is_ascii_graphic
+from RattleLanguage.Options use all
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, not, true, ◌&&◌
+from std.List use List
+from std.Path use ◌≡◌
+
+-- ASCII that can be seen, without the quote. So no space and no line break.
+abbrev pub is_visible : ℕ → Bool
+is_visible byte = is_ascii_graphic byte && not (eqb byte 34)
+
+-- What a caller may send as its request's ID.
+abbrev pub IsRequestId : List ℕ → Type 0
+IsRequestId value = (0 < length value) × (length value ≤ 128) × (all is_visible value ≡ true)

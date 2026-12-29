@@ -45,7 +45,9 @@ impl Remote {
     }
 
     /// Whether there is an API to call.
-    pub fn is_set(&self) -> bool {
+    pub fn is_set(&self) -> bool
+        ensures { result ≡ true ↔ 0 < length self.now.url }
+    {
         !self.url.is_empty()
     }
 
