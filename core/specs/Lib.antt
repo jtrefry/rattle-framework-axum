@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: MIT
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Char use is_ascii_graphic
 from RattleLanguage.Options use all
-from native.Bool use eqb
+from native.Bool use eqb, leb
 from native.List use length
-from std.Bool use Bool, not, true, ◌&&◌
-from std.List use List
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- ASCII that can be seen, without the quote. So no space and no line break.
@@ -16,3 +17,42 @@ is_visible byte = is_ascii_graphic byte && not (eqb byte 34)
 -- What a caller may send as its request's ID.
 abbrev pub IsRequestId : List ℕ → Type 0
 IsRequestId value = (0 < length value) × (length value ≤ 128) × (all is_visible value ≡ true)
+
+-- ---- `%XX` in a path or a query
+
+abbrev pub is_between : ℕ → ℕ → ℕ → Bool
+is_between first last byte = leb first byte && leb byte last
+
+-- What `0` to `9`, `a` to `f` and `A` to `F` stand for.
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit byte =
+    cond (is_between 48 57 byte) (some (byte - 48))
+      (cond (is_between 97 102 byte) (some (byte - 97 + 10))
+        (cond (is_between 65 70 byte) (some (byte - 65 + 10)) none))
+
+-- The byte that two digits stand for.
+abbrev pub hex_byte : (high low : Option ℕ) → Option ℕ
+hex_byte (some high) (some low) = some (high * 16 + low)
+hex_byte _ _ = none
+
+-- The byte that a text starts with as `%XX`, if it does.
+abbrev pub escape : List ℕ → Option ℕ
+escape (percent ∷ high ∷ low ∷ _) = cond (eqb percent 37) (hex_byte (hex_digit high) (hex_digit low)) none
+escape _ = none
+
+-- The byte of an escape and what comes after it, or else the text without one.
+abbrev pub first_or : Option ℕ → (after other : List ℕ) → List ℕ
+first_or (some byte) after _ = byte ∷ after
+first_or none _ other = other
+
+abbrev pub plain : (plus byte : ℕ) → ℕ
+plain plus byte = cond (eqb byte 43) plus byte
+
+-- A text with each `%XX` as the byte that it stands for, and each `+` as
+-- `plus`. A `%` without two digits after it stays as it is.
+abbrev pub unescaped : (plus : ℕ) → List ℕ → List ℕ
+unescaped _ [] = []
+unescaped plus (a ∷ []) = [ plain plus a ]
+unescaped plus (a ∷ b ∷ []) = plain plus a ∷ unescaped plus [ b ]
+unescaped plus (a ∷ b ∷ c ∷ rest) =
+    first_or (escape (a ∷ b ∷ c ∷ rest)) (unescaped plus rest) (plain plus a ∷ unescaped plus (b ∷ c ∷ rest))

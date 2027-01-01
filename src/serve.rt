@@ -47,7 +47,9 @@ const LINGER: Duration = Duration::from_secs(2);
 impl ServeConfig {
     /// Default caps, a 30 second timeout, 256 connections, and a 60 second
     /// WebSocket idle limit.
-    pub fn new() -> ServeConfig {
+    pub fn new() -> ServeConfig
+        ensures { result.max_connections ≡ 256 }
+    {
         ServeConfig {
             limits: Limits::new(),
             timeout: Duration::from_secs(30),

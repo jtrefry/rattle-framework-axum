@@ -14,17 +14,23 @@ pub struct Api {
 
 impl Api {
     /// No routes yet.
-    pub fn new() -> Api {
+    pub fn new() -> Api
+        ensures { result.operations ≡ [] }
+    {
         Api { operations: Vec::new(), types: Types::new() }
     }
 
     /// What every route takes and answers, in the order they were written.
-    pub fn operations(&self) -> &[Operation] {
+    pub fn operations(&self) -> &[Operation]
+        ensures { result.now ≡ self.now.operations }
+    {
         &self.operations
     }
 
     /// The named types those routes use.
-    pub fn types(&self) -> &Types {
+    pub fn types(&self) -> &Types
+        ensures { result.now ≡ self.now.types }
+    {
         &self.types
     }
 }

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+
+//! How long the main functions take. `maraca bench` builds and runs this
+//! program, and reads the lines that it prints:
+//! `BENCH <function> <nanoseconds for one call> <MB per second>`.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::time::Instant;
+
+use axum::http::{parse_request, Limits};
+use axum::{call, routes, Json, Path};
+
+const ROUNDS: u32 = 7;
+
+/// The fastest of some rounds, since everything else on the computer can only
+/// make a round slower.
+fn measure(name: &str, calls: u32, bytes: usize, work: impl Fn()) {
+    let mut best = f64::MAX;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..calls {
+            work();
+        }
+        let each = start.elapsed().as_nanos() as f64 / calls as f64;
+        if each < best {
+            best = each;
+        }
+    }
+    println!("BENCH {name} {best:.1} {:.1}", bytes as f64 * 1000.0 / best);
+}
+
+#[derive(Clone)]
+struct App;
+
+fn health() -> &'static str {
+    "ok"
+}
+
+fn note(Path((den, name)): Path<(u32, String)>) -> Json<Vec<String>> {
+    Json(vec![den.to_string(), name])
+}
+
+routes! { App {
+    /// Whether the process answers
+    GET "/health" public => health,
+    /// Read one note
+    GET "/dens/{den}/notes/{name}" public => note,
+} }
+
+fn main() {
+    let app = App;
+    let head = b"GET /dens/17/notes/a%20note?page=2 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: bench\r\nAccept: application/json\r\nX-Request-Id: 5f2b9c1e-7a40\r\n\r\n";
+    if let Ok(request) = parse_request(head, b"", &Limits::new()) {
+        measure("call_with_captures_and_json", 10_000, head.len(), || {
+            black_box(call(&app, black_box(&request)));
+        });
+    }
+    let head = b"GET /health HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    if let Ok(request) = parse_request(head, b"", &Limits::new()) {
+        measure("call_health", 10_000, head.len(), || {
+            black_box(call(&app, black_box(&request)));
+        });
+    }
+    let head = b"GET /nothing/here HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    if let Ok(request) = parse_request(head, b"", &Limits::new()) {
+        measure("call_not_found", 10_000, head.len(), || {
+            black_box(call(&app, black_box(&request)));
+        });
+    }
+}

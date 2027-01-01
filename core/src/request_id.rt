@@ -17,6 +17,7 @@ pub fn request_id(request: &Request) -> String {
 }
 
 /// True when `value` is a short visible request ID.
+#[total]
 pub fn valid_request_id(value: &str) -> bool
     ensures { result ≡ true ↔ specs.IsRequestId value.now }
 {

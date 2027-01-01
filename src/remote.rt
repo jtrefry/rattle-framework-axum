@@ -31,12 +31,16 @@ pub struct Remote {
 impl Remote {
     /// The API at `url`, which takes the Bearer `key`. With an empty `url`,
     /// every call fails as if the API were down.
-    pub fn new(url: &str, key: &str) -> Remote {
+    pub fn new(url: &str, key: &str) -> Remote
+        ensures { (result.key ≡ key.now) × specs.TrimsSlashes url.now result.url }
+    {
         Remote::with_limits(url, key, Limits::new(), Duration::from_secs(8))
     }
 
     /// [`Remote::new`], with the largest answer and the longest wait.
-    pub fn with_limits(url: &str, key: &str, limits: Limits, wait: Duration) -> Remote {
+    pub fn with_limits(url: &str, key: &str, limits: Limits, wait: Duration) -> Remote
+        ensures { (result.key ≡ key.now) × specs.TrimsSlashes url.now result.url }
+    {
         Remote {
             client: Client::with_config(limits, wait),
             url: url.trim_end_matches('/').to_string(),
