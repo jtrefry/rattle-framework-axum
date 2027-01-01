@@ -131,17 +131,29 @@ jobs:
       - name: Refuse to republish a seed that is already 0.4.0
         run: |
           set -euo pipefail
-          for name in rattle_framework_axum_core rattle_framework_axum; do
-            latest=$(curl -fsSL "https://maraca.dev/api/v1/seeds/${name}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
-            echo "${name} latest_version ${latest}"
-            if [ "${latest}" = "0.4.0" ]; then
-              echo "${name} is already 0.4.0"
-              exit 1
-            fi
-          done
+          latest=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
+          echo "rattle_framework_axum latest_version ${latest}"
+          if [ "${latest}" = "0.4.0" ]; then
+            echo "rattle_framework_axum is already 0.4.0"
+            exit 1
+          fi
+          core=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum_core" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
+          echo "rattle_framework_axum_core latest_version ${core}"
+          echo "AXUM_CORE_LATEST=${core}" >> "$GITHUB_ENV"
+
+      - name: Verify axum with Bazel and maraca
+        run: |
+          set -euo pipefail
+          bazel build //... --verbose_failures
+          bazel test //... --test_output=errors --verbose_failures
+          maraca shake
 
       - name: Publish the MODULE.bazel version
         run: |
           set -euo pipefail
-          (cd core && maraca publish --oidc)
+          if [ "${AXUM_CORE_LATEST}" != "0.4.0" ]; then
+            (cd core && maraca publish --oidc)
+          else
+            echo "rattle_framework_axum_core is already 0.4.0; publishing axum only"
+          fi
           maraca publish --oidc
