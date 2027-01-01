@@ -128,20 +128,56 @@ jobs:
           print(f"publishing {name} and rattle_framework_axum_core {version}")
           PY
 
-      - name: Refuse to republish a seed that is already 0.4.0
+      - name: Compare the live maraca versions to MODULE.bazel
+        id: live
         run: |
           set -euo pipefail
-          latest=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
-          echo "rattle_framework_axum latest_version ${latest}"
-          if [ "${latest}" = "0.4.0" ]; then
-            echo "rattle_framework_axum is already 0.4.0"
-            exit 1
-          fi
-          core=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum_core" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
-          echo "rattle_framework_axum_core latest_version ${core}"
-          echo "AXUM_CORE_LATEST=${core}" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          module = Path("MODULE.bazel").read_text()
+          match = re.search(r'module\(\s*name\s*=\s*"([^"]+)"\s*,\s*version\s*=\s*"([^"]+)"', module)
+          if not match:
+              raise SystemExit("MODULE.bazel is missing name and version")
+          version = match.group(2)
+
+          def latest(name):
+              import subprocess
+              fetched = subprocess.run(
+                  ["curl", "-sS", "-o", "/tmp/maraca-seed.json", "-w", "%{http_code}", f"https://maraca.dev/api/v1/seeds/{name}"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              code = fetched.stdout.strip()
+              if code == "404":
+                  return ""
+              if code != "200":
+                  raise SystemExit(f"maraca {name} returned HTTP {code}")
+              return json.loads(Path("/tmp/maraca-seed.json").read_text()).get("latest_version") or ""
+
+          axum = latest("rattle_framework_axum")
+          core = latest("rattle_framework_axum_core")
+          print(f"rattle_framework_axum MODULE.bazel {version} maraca {axum or 'missing'}")
+          print(f"rattle_framework_axum_core MODULE.bazel {version} maraca {core or 'missing'}")
+          skip_axum = axum == version
+          skip_core = core == version
+          skip = skip_axum and skip_core
+          if skip:
+              print(f"rattle_framework_axum and rattle_framework_axum_core are already {version}")
+          out = os.environ["GITHUB_OUTPUT"]
+          with open(out, "a", encoding="utf-8") as fh:
+              fh.write(f"skip={'true' if skip else 'false'}\n")
+              fh.write(f"skip_axum={'true' if skip_axum else 'false'}\n")
+              fh.write(f"skip_core={'true' if skip_core else 'false'}\n")
+              fh.write(f"version={version}\n")
+          PY
 
       - name: Verify axum with Bazel and maraca
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
           bazel build //... --verbose_failures
@@ -149,11 +185,16 @@ jobs:
           maraca shake
 
       - name: Publish the MODULE.bazel version
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          if [ "${AXUM_CORE_LATEST}" != "0.4.0" ]; then
+          if [ "${{ steps.live.outputs.skip_core }}" != "true" ]; then
             (cd core && maraca publish --oidc)
           else
-            echo "rattle_framework_axum_core is already 0.4.0; publishing axum only"
+            echo "rattle_framework_axum_core is already ${{ steps.live.outputs.version }}; publishing axum only if needed"
           fi
-          maraca publish --oidc
+          if [ "${{ steps.live.outputs.skip_axum }}" != "true" ]; then
+            maraca publish --oidc
+          else
+            echo "rattle_framework_axum is already ${{ steps.live.outputs.version }}"
+          fi
