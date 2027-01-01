@@ -32,21 +32,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jtrefry/rattle-framework-base
-          ref: 3a9eba6d715879d4fe6b9fad07f72dfbec2e0922
+          ref: 52fd32a277ea76a1b3ae07ff72ddd19a372f2687
           path: rattle-framework-base
 
       - name: Check out rattle-framework-http
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jtrefry/rattle-framework-http
-          ref: 75357ef27773bcdb5826e4047131cf8e7293fea8
+          ref: 01628c36269b78dacf26c484e9f18e908f5207d4
           path: rattle-framework-http
 
       - name: Check out rattle-framework-json
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jtrefry/rattle-framework-json
-          ref: 20d283f32a3c1b2bad3478e6bb71a2efd4f47c5d
+          ref: c0229a67ed20053a33c68236e3fff8296d052341
           path: rattle-framework-json
 
       - name: Install Bazelisk
@@ -128,13 +128,15 @@ jobs:
           print(f"publishing {name} and rattle_framework_axum_core {version}")
           PY
 
-      - name: Refuse to republish a seed that is already 0.4.0
+      - name: Refuse to republish a version that is already listed
         run: |
           set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' maraca.toml | head -1)
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
           latest=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
           echo "rattle_framework_axum latest_version ${latest}"
-          if [ "${latest}" = "0.4.0" ]; then
-            echo "rattle_framework_axum is already 0.4.0"
+          if [ "${latest}" = "${version}" ]; then
+            echo "rattle_framework_axum is already ${version}"
             exit 1
           fi
           core=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum_core" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))')
@@ -151,9 +153,9 @@ jobs:
       - name: Publish the MODULE.bazel version
         run: |
           set -euo pipefail
-          if [ "${AXUM_CORE_LATEST}" != "0.4.0" ]; then
+          if [ "${AXUM_CORE_LATEST}" != "${VERSION}" ]; then
             (cd core && maraca publish --oidc)
           else
-            echo "rattle_framework_axum_core is already 0.4.0; publishing axum only"
+            echo "rattle_framework_axum_core is already ${VERSION}; publishing axum only"
           fi
           maraca publish --oidc
