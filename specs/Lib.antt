@@ -1,0 +1,11 @@
+-- SPDX-License-Identifier: MIT
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Str.Pattern use EndIs, StripsAll, drop_last
+from Rattle.core.specs.Text.Utf8 use IsLast
+from std.List use List
+from std.Path use ◌≡◌
+
+-- A URL without any `/` (47) at its end.
+abbrev pub TrimsSlashes : (url kept : List ℕ) → Type 0
+TrimsSlashes = StripsAll (EndIs IsLast λ c. c ≡ 47) drop_last

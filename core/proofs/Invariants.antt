@@ -1,0 +1,16 @@
+-- SPDX-License-Identifier: MIT
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.axum_core.crate.given use query-unescape-given
+from Rattle.axum_core.specs use unescaped
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- What is written, and the rest of the text without its escapes, are always the same together.
+abbrev pub query-unescape {𝓁} : query-unescape-given {𝓁, _}
+query-unescape = record {
+  loop-rest = λ now. now.out ++ unescaped now.plus now.rest.now ≡ unescaped now.plus now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+
+//! How long the main functions take. `maraca bench` builds and runs this
+//! program, and reads the lines that it prints:
+//! `BENCH <function> <nanoseconds for one call> <MB per second>`.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::time::Instant;
+
+use axum_core::http::{parse_request, Limits};
+use axum_core::path::{captures, fits};
+use axum_core::{request_id, same_origin_headers};
+
+const ROUNDS: u32 = 7;
+
+/// The fastest of some rounds, since everything else on the computer can only
+/// make a round slower.
+fn measure(name: &str, calls: u32, bytes: usize, work: impl Fn()) {
+    let mut best = f64::MAX;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..calls {
+            work();
+        }
+        let each = start.elapsed().as_nanos() as f64 / calls as f64;
+        if each < best {
+            best = each;
+        }
+    }
+    println!("BENCH {name} {best:.1} {:.1}", bytes as f64 * 1000.0 / best);
+}
+
+fn main() {
+    let path = "/dens/17/snakes/gemheart/photos/3";
+    let pattern = "/dens/{den}/snakes/{name}/photos/{photo}";
+    measure("fits", 20_000, path.len(), || {
+        black_box(fits(pattern, black_box(path)));
+    });
+    measure("captures", 20_000, path.len(), || {
+        black_box(captures(pattern, black_box(path)));
+    });
+    let escaped = format!("/notes/{}", "caf%C3%A9+%26+bar%20".repeat(40));
+    measure("captures_escaped", 2_000, escaped.len(), || {
+        black_box(captures("/notes/{name}", black_box(&escaped)));
+    });
+    let head = b"POST /notes HTTP/1.1\r\nHost: example.com\r\nOrigin: https://example.com\r\nSec-Fetch-Site: same-origin\r\nX-Request-Id: 5f2b9c1e-7a40-4d7b-9a51-0c3f6e8d2b14\r\nContent-Length: 0\r\n\r\n";
+    if let Ok(request) = parse_request(head, b"", &Limits::new()) {
+        measure("same_origin_headers", 20_000, head.len(), || {
+            black_box(same_origin_headers(black_box(request.headers())));
+        });
+        measure("request_id", 20_000, head.len(), || {
+            black_box(request_id(black_box(&request)));
+        });
+    }
+}

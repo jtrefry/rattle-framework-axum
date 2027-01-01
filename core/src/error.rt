@@ -20,6 +20,7 @@ pub struct HttpError {
 
 impl HttpError {
     /// Any status. Prefer the named ones below.
+    #[total]
     pub fn new(status: StatusCode, message: &str) -> HttpError
         ensures { (result.status ≡ status) × (result.message ≡ message.now) }
     {
@@ -27,46 +28,70 @@ impl HttpError {
     }
 
     /// `400`: the request makes no sense.
-    pub fn bad_request(message: &str) -> HttpError {
+    #[total]
+    pub fn bad_request(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 400) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::BAD_REQUEST, message)
     }
 
     /// `401`: the caller must sign in.
-    pub fn unauthorized(message: &str) -> HttpError {
+    #[total]
+    pub fn unauthorized(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 401) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::UNAUTHORIZED, message)
     }
 
     /// `403`: the caller may not do this.
-    pub fn forbidden(message: &str) -> HttpError {
+    #[total]
+    pub fn forbidden(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 403) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::FORBIDDEN, message)
     }
 
     /// `404`: there is no such thing.
-    pub fn not_found(message: &str) -> HttpError {
+    #[total]
+    pub fn not_found(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 404) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::NOT_FOUND, message)
     }
 
     /// `409`: it conflicts with what is already there.
-    pub fn conflict(message: &str) -> HttpError {
+    #[total]
+    pub fn conflict(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 409) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::CONFLICT, message)
     }
 
     /// `429`: the caller is asking too much.
-    pub fn too_many(message: &str) -> HttpError {
+    pub fn too_many(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 429) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::from_u16(429).unwrap_or(StatusCode::FORBIDDEN), message)
     }
 
     /// `500`: this server is at fault.
-    pub fn internal(message: &str) -> HttpError {
+    #[total]
+    pub fn internal(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 500) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
 
     /// `503`: something this server needs does not answer.
-    pub fn unavailable(message: &str) -> HttpError {
+    #[total]
+    pub fn unavailable(message: &str) -> HttpError
+        ensures { (result.status.field-0 ≡ 503) × (result.message ≡ message.now) }
+    {
         HttpError::new(StatusCode::SERVICE_UNAVAILABLE, message)
     }
 
     /// The status.
+    #[total]
     pub fn status(&self) -> StatusCode
         ensures { result ≡ self.now.status }
     {
@@ -74,6 +99,7 @@ impl HttpError {
     }
 
     /// The message.
+    #[total]
     pub fn message(&self) -> &str
         ensures { result.now ≡ self.now.message }
     {

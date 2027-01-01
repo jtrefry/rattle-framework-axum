@@ -121,12 +121,16 @@ impl Call {
     ///
     /// Anyone can send a header such as `X-Real-IP` with a false address.
     /// Believe it only if this function returns the address of your own proxy.
-    pub fn peer(&self) -> Option<IpAddr> {
+    pub fn peer(&self) -> Option<IpAddr>
+        ensures { result ≡ self.now.peer }
+    {
         self.peer
     }
 
     /// The request.
-    pub fn request(&self) -> &Request {
+    pub fn request(&self) -> &Request
+        ensures { result.now ≡ self.now.request }
+    {
         &self.request
     }
 
@@ -154,13 +158,20 @@ impl Call {
     }
 
     /// What its path captured, in order.
-    pub fn captures(&self) -> &[String] {
+    pub fn captures(&self) -> &[String]
+        ensures { result.now ≡ self.now.captures }
+    {
         &self.captures
     }
 
     /// Answer `401` instead of `404` or `405` when no route matches, so that
     /// a stranger cannot find out which routes exist.
-    pub fn hide_routes(&mut self) {
+    pub fn hide_routes(&mut self)
+        ensures {
+            (self.new.hidden ≡ true) × (self.new.request ≡ self.old.request)
+            × (self.new.captures ≡ self.old.captures) × (self.new.always ≡ self.old.always)
+        }
+    {
         self.hidden = true;
     }
 

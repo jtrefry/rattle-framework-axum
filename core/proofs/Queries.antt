@@ -1,0 +1,35 @@
+-- SPDX-License-Identifier: MIT
+
+-- `unescape` takes out every escape of a path or a query.
+from RattleGenerated.Prelude use ThisTarget
+mod Queries {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.axum_core.specs use escape, first_or, plain, unescaped
+use Rattle.axum_core.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use drop
+from std.List use List, [], append-nil, append_assoc, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+
+-- One step: an escape, or one byte.
+step : (plus byte : ℕ) (after : List ℕ)
+    → unescaped plus (byte ∷ after)
+      ≡ first_or (escape (byte ∷ after)) (unescaped plus (drop 3 (byte ∷ after))) (plain plus byte ∷ unescaped plus after)
+step _ _ [] = refl
+step _ _ (_ ∷ []) = refl
+step _ _ (_ ∷ _ ∷ _) = refl
+
+pub query-unescape-loop-rest-preserved : needs.query-unescape-loop-rest-preserved-goal
+query-unescape-loop-rest-preserved k =
+    let next = step k.args.plus k.element-rest.value (drop 1 k.loop-rest.rest.now) in
+    elim k.after-match-escape.branch [
+      | inl way ↦ grind (with_elements, append_assoc, next, k.element-rest.starts, way.in-Some.is, way.out-is, way.rest-is)
+      | inr way ↦ elim way.if-byte-eq43.branch [
+          | inl plus ↦ grind (with_elements, append_assoc, next, k.element-rest.starts, way.in-None.is, way.out-is, way.rest-is, plus.value-is, plus.if-byte-eq43.is)
+          | inr other ↦ grind (with_elements, append_assoc, next, k.element-rest.starts, way.in-None.is, way.out-is, way.rest-is, other.value-is, other.if-byte-eq43.is)
+        ]
+    ]
+
+pub query-unescape-returns : needs.query-unescape-returns-goal
+query-unescape-returns k = grind (with_elements, append-nil k.loop-rest.out)
