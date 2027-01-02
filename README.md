@@ -140,7 +140,7 @@ fn start() -> Result<(), Error> {
 }
 ```
 
-`Server` is from [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls). Its README explains which certificate you need and how to replace one while the app runs. This library itself doesn't depend on it, so an app that uses a proxy does not have to build it. The whole program is [examples/secure/main.rt](examples/secure/main.rt).
+`Server` is from [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls). Its README explains which certificate you need and how to replace one while the app runs. If you don't want to do that yourself, [rattle-framework-certificates](https://github.com/jtrefry/rattle-framework-certificates) gets certificates from Let's Encrypt and renews them. This library itself doesn't depend on it, so an app that uses a proxy does not have to build it. The whole program is [examples/secure/main.rt](examples/secure/main.rt).
 
 The server listens on two ports. Port 443 is for `https://`. Port 80 is for people who come with an `http://` address, and all it does is send them to the same page with `https://`.
 
