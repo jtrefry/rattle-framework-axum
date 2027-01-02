@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#how-do-i-add-this-library-to-my-app">How do I add this library to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
+  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#serve-https-without-a-proxy">Serve HTTPS</a> · <a href="#how-do-i-add-this-library-to-my-app">How do I add this library to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
 </p>
 
 ## The design
@@ -123,6 +123,32 @@ Text, `Json<T>`, a status, `(status, reply)`, a `Response`, or a `Result` with a
 - **Gives each request an ID,** in the log and in the `x-request-id` header.
 - **Shuts down cleanly.** On `SIGINT` or `SIGTERM` it finishes the requests that are running. If your program has threads of its own, call `Stop::on_signals` first in `main`, and then `run_until`.
 
+## Serve HTTPS without a proxy
+
+`run` serves plain HTTP. Many websites put a proxy such as Caddy in front of it, which encrypts the connections. If you want to run only one program, use `run_https`:
+
+```rust
+use std::fs::read_to_string;
+
+use axum::{routes, Https, ServeConfig};
+use tls::{Error, Server};
+
+fn start() -> Result<(), Error> {
+    let encryption = Server::from_pem(&read_to_string("fullchain.pem")?, &read_to_string("privkey.pem")?)?;
+    axum::run_https(App, Https::new("example.com", encryption), ServeConfig::new())?;
+    Ok(())
+}
+```
+
+`Server` is from [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls). Its README explains which certificate you need and how to replace one while the app runs. This library itself doesn't depend on it, so an app that uses a proxy does not have to build it. The whole program is [examples/secure/main.rt](examples/secure/main.rt).
+
+The server listens on two ports. Port 443 is for `https://`. Port 80 is for people who come with an `http://` address, and all it does is send them to the same page with `https://`.
+
+- **On Linux, a program needs permission to use ports below 1024.** With systemd, add `AmbientCapabilities=CAP_NET_BIND_SERVICE` to the service. Don't run the app as root.
+- **Browsers remember to use `https://`** for 30 days after each visit. Somebody who controls the network can then not keep a visitor on `http://`. It also means that you can't go back to `http://` in that time, so set the field `remember` to a few minutes while you try things out.
+- **On your own computer,** use `localhost:8443` as the host, and change the fields `address` and `plain` to ports that you may use. Browsers are not told to remember anything about `localhost`.
+- **WebSockets and uploads work the same way.** Handlers don't know whether a connection is encrypted.
+
 ## Mistakes that stop the build
 
 | Mistake | What the error mentions |
@@ -220,7 +246,7 @@ python3 libs/rattle-framework/scripts/app.py add axum
 
 ### How do I add it by hand?
 
-If you set up your app by hand, clone this library next to the other libraries. This library needs `rattle-framework-base`, `rattle-framework-http`, and `rattle-framework-json`. Add this to `MODULE.bazel`, and add `@rattle_framework_axum//:axum` to the `deps` in `BUILD.bazel`. Add the other modules in the same way:
+If you set up your app by hand, clone this library next to the other libraries. This library needs `rattle-framework-base`, `rattle-framework-http`, and `rattle-framework-json`. To [serve HTTPS](#serve-https-without-a-proxy), you also need `rattle-framework-tls` and `rattle-framework-crypto`. Add this to `MODULE.bazel`, and add `@rattle_framework_axum//:axum` to the `deps` in `BUILD.bazel`. Add the other modules in the same way:
 
 ```
 bazel_dep(name = "rattle_framework_axum")
@@ -243,7 +269,7 @@ For the shared clone and registry instructions, see [Start an app](https://githu
 - **Rattle is a research preview.** Anthropic says that it has not been security audited and should not be used in production. The same is true of this library.
 - **Know what the proof covers.** The compiler proves that this library is memory safe and can never panic. The only exceptions are two checks that `routes!` runs in the compiler, where the panic stops a build. They never run in your server. It also proves that the check on a caller's request ID accepts exactly the ones with 1 to 128 visible characters and no quote. When it decodes `%XX` and `+` in a path or a query, it is proved that every escape is decoded once, and that nothing else changes. Each named `HttpError`, such as `HttpError::not_found`, is proved to have its status and your message. For everything else, we use tests to check that the library does the right thing. [Rattle's threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) explains what the proofs assume.
 - **Running out of memory** still stops the program.
-- **There is no TLS.** Put a proxy such as Caddy in front of your server to get HTTPS.
+- **HTTPS without a proxy is experimental.** No outside expert has reviewed the library that encrypts the connections. Until somebody has, put a proxy such as Caddy in front of any website that matters.
 
 ## More
 

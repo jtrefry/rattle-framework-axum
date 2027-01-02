@@ -2,6 +2,9 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
+# For examples/secure, which is a package of its own.
+exports_files(["proofs/Lib.antt"])
+
 rattle_library(
     name = "axum",
     # `routes!` checks its table in the compiler.
