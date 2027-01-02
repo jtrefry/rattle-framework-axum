@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+
+//! The sample in README.md for a website that serves `https://` itself.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::fs::read_to_string;
+use std::process::ExitCode;
+
+use axum::{routes, Https, ServeConfig};
+use tls::{Error, Server};
+
+#[derive(Clone)]
+struct App;
+
+fn home() -> &'static str {
+    "Only you can read this."
+}
+
+routes! { App {
+    GET "/" public => home,
+} }
+
+fn start() -> Result<(), Error> {
+    let encryption = Server::from_pem(&read_to_string("fullchain.pem")?, &read_to_string("privkey.pem")?)?;
+    axum::run_https(App, Https::new("example.com", encryption), ServeConfig::new())?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    axum::exit(start())
+}

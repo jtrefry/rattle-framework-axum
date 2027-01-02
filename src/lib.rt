@@ -17,6 +17,7 @@
 #![never_panics]
 
 mod handler;
+mod https;
 mod refuse;
 mod remote;
 mod run;
@@ -30,10 +31,11 @@ pub use axum_core::{
     Mutex, MutexGuard, Operation, Parameter, Parts, Path, Query, State, Stream, Watched, With, REQUEST_ID_HEADER,
 };
 pub use handler::{found, Found, Handler, Ready, StartsWithCaller};
+pub use https::Https;
 pub use refuse::{an_earlier_route_takes_its_requests, the_path_captures_too_little_for_its_handler};
 pub use remote::Remote;
-pub use run::{argument, exit, run, run_until, Stop};
-pub use serve::{converse, serve_until, Connection, ServeConfig, Stopping};
+pub use run::{argument, exit, run, run_https, run_https_until, run_until, Stop};
+pub use serve::{converse, serve_https_until, serve_until, Connection, ServeConfig, Stopping};
 pub use service::{api, call, Routes, Service};
 
 #[cfg(test)]

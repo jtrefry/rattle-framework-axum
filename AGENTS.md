@@ -18,7 +18,9 @@
 - Do not write the word `file` on its own in the code of `core/`, not even in a test. Couplet then skips the whole library, and every library on top of it, because it may be `file!`.
 - **An error of one connection must never end the server.** `serve_until` only returns an error if the listener itself does not work.
 - Write unit tests and integration tests. A change is done when `bazel test //...`, `refused/check.sh` and `scripts/check_stop.py bazel-bin/tasks bazel-bin/more` pass.
-- `examples/tasks.rt` and `examples/more.rt` have the samples of `README.md`. CI fails if they differ.
+- `examples/tasks.rt`, `examples/more.rt` and `examples/secure/main.rt` have the samples of `README.md`. CI fails if they differ.
+- **This library does not depend on `rattle-framework-tls`.** It takes anything that implements `http::Accept`. Only `examples/secure` uses the real one, and the tests in `tests/https.rt` have a stand-in, which can also do what a real one never should.
+- The address in a redirect to `https://` is the one that the app was given, never the `Host` of the request.
 - Point the README at [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api).
 - Local Bazel builds use sibling clones under the parent folder. Publish with a git tag.
 - A handler is a plain function of extractors that returns `Result<Json<T>, HttpError>`. Do not add wrappers or build JSON text by hand.

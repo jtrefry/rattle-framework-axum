@@ -2,12 +2,16 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
+# For examples/secure, which is a package of its own.
+exports_files(["proofs/Lib.antt"])
+
 rattle_library(
     name = "axum",
     # `routes!` checks its table in the compiler.
     const_eval = True,
     # A test that fails has to panic. The library itself may not.
     unproved_tests = [
+        "https-tests",
         "serve-tests",
         "tests",
     ],
@@ -47,6 +51,27 @@ rattle_test(
     const_eval = True,
     size = "small",
     crate = ":out_of_files",
+    proved = False,
+)
+
+# Apart from the other tests, because `axum` can't have an `impl` of `Accept`.
+rattle_library(
+    name = "https",
+    const_eval = True,
+    root = "tests/https.rt",
+    srcs = ["tests/https.rt"],
+    proved = False,
+    deps = [
+        ":axum",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "https_test",
+    const_eval = True,
+    size = "small",
+    crate = ":https",
     proved = False,
 )
 

@@ -10,7 +10,7 @@ description = "Web server for Rattle, with routes, handlers, and compiler checks
 license = "MIT"
 repository = "https://github.com/jtrefry/rattle-framework-axum"
 const_eval = true
-unproved_tests = ["serve-tests", "tests"]
+unproved_tests = ["https-tests", "serve-tests", "tests"]
 
 [toolchain]
 rattle = "0.1.0"

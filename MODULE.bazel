@@ -25,3 +25,16 @@ local_path_override(
     module_name = "rattle_framework_base",
     path = "../rattle-framework-base",
 )
+
+# Only examples/secure uses these. An app that uses `axum` doesn't get them.
+bazel_dep(name = "rattle_framework_tls", version = "0.4.1", dev_dependency = True)
+local_path_override(
+    module_name = "rattle_framework_tls",
+    path = "../rattle-framework-tls",
+)
+
+bazel_dep(name = "rattle_framework_crypto", version = "0.4.1", dev_dependency = True)
+local_path_override(
+    module_name = "rattle_framework_crypto",
+    path = "../rattle-framework-crypto",
+)

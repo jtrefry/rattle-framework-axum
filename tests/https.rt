@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT
+
+//! A website that encrypts its connections. The encryption here is a stand-in that
+//! hides nothing: `rattle-framework-tls` has the real one, and its own tests. This is a
+//! crate of its own, because `axum` can't have an `impl` of `Accept`.
+
+#![dialect(Rust)]
+
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use axum::http::{Accept, Channel, Wire};
+use axum::{routes, serve_https_until, Https, ServeConfig, Stopping};
+
+/// What a client says first, and the answer.
+const HELLO: &[u8; 5] = b"hello";
+const WELCOME: &[u8; 7] = b"welcome";
+
+fn mix(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().map(|byte| byte ^ 0x55).collect()
+}
+
+struct Mixed(Wire);
+
+impl Channel for Mixed {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.read(out)?;
+        let clear = mix(&out[..count]);
+        out[..count].copy_from_slice(&clear);
+        Ok(count)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(&mix(bytes))
+    }
+
+    fn writer(&self) -> io::Result<Wire> {
+        Ok(Wire::over(Box::new(Mixed(self.0.writer()?))))
+    }
+
+    fn finish_within(&mut self, wait: Duration) {
+        self.0.finish_within(wait);
+    }
+
+    fn idle_at_most(&mut self, wait: Duration) -> io::Result<()> {
+        self.0.idle_at_most(wait)
+    }
+
+    fn finish(&self) {
+        self.0.finish();
+    }
+
+    fn close(&self) {
+        self.0.close();
+    }
+
+    fn end(self: Box<Self>) {}
+}
+
+struct Mixing;
+
+impl Accept for Mixing {
+    fn accept(&self, mut wire: Wire) -> io::Result<Wire> {
+        let (mut said, mut have) = ([0u8; 5], 0);
+        while have < said.len() {
+            match wire.read(&mut said[have..])? {
+                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                count => have += count,
+            }
+        }
+        if &said != HELLO {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a hello"));
+        }
+        wire.write(WELCOME)?;
+        Ok(Wire::over(Box::new(Mixed(wire))))
+    }
+}
+
+#[derive(Clone)]
+struct App;
+
+fn page() -> &'static str {
+    "a page"
+}
+
+routes! { App {
+    GET "/" public => page,
+} }
+
+/// Two servers on free ports, which stop when this is dropped.
+struct Website {
+    secure: SocketAddr,
+    plain: SocketAddr,
+    stopping: Stopping,
+    serving: Option<JoinHandle<io::Result<()>>>,
+}
+
+impl Website {
+    fn stop(&mut self) {
+        self.stopping.stop();
+        if let Some(serving) = self.serving.take() {
+            serving.join().unwrap().unwrap();
+        }
+    }
+}
+
+impl Drop for Website {
+    fn drop(&mut self) {
+        self.stopping.stop();
+    }
+}
+
+fn start(https: Https<Mixing>, config: ServeConfig) -> Website {
+    let open = || TcpListener::bind("127.0.0.1:0").unwrap();
+    let (secure, plain) = (open(), open());
+    let stopping = Stopping::new();
+    let heard = stopping.clone();
+    Website {
+        secure: secure.local_addr().unwrap(),
+        plain: plain.local_addr().unwrap(),
+        stopping,
+        serving: Some(thread::spawn(move || serve_https_until(secure, Some(plain), App, https, heard, config))),
+    }
+}
+
+fn website() -> Website {
+    start(Https::new("example.com", Mixing), ServeConfig::new())
+}
+
+fn connect(address: SocketAddr) -> TcpStream {
+    let stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+}
+
+/// Everything that still comes.
+fn rest(mut stream: TcpStream) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = stream.read_to_end(&mut bytes);
+    bytes
+}
+
+/// A connection after its handshake.
+fn open(website: &Website) -> TcpStream {
+    let mut stream = connect(website.secure);
+    stream.write_all(HELLO).unwrap();
+    let mut answer = [0u8; 7];
+    stream.read_exact(&mut answer).unwrap();
+    assert_eq!(&answer, WELCOME);
+    stream
+}
+
+fn ask(website: &Website, request: &str) -> String {
+    let mut stream = open(website);
+    stream.write_all(&mix(request.as_bytes())).unwrap();
+    String::from_utf8(mix(&rest(stream))).unwrap()
+}
+
+fn ask_plainly(website: &Website, request: &str) -> String {
+    let mut stream = connect(website.plain);
+    stream.write_all(request.as_bytes()).unwrap();
+    String::from_utf8(rest(stream)).unwrap()
+}
+
+const LAST: &str = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+
+#[test]
+fn answers_over_the_encrypted_connection() {
+    let website = website();
+    let two = ask(&website, &format!("GET /missing HTTP/1.1\r\nHost: example.com\r\n\r\n{LAST}"));
+    let (missing, page) = two.split_once("{\"error\":\"not found\"}").unwrap();
+    assert!(missing.starts_with("HTTP/1.1 404 ") && page.starts_with("HTTP/1.1 200 ") && page.ends_with("\r\n\r\na page"), "{two}");
+    // Browsers remember to come back like this.
+    for answer in [missing, page] {
+        assert!(answer.contains("\r\nStrict-Transport-Security: max-age=2592000\r\n"), "{answer}");
+    }
+}
+
+#[test]
+fn the_rule_for_browsers_can_change() {
+    let mut https = Https::new("example.com", Mixing);
+    https.remember = Duration::ZERO;
+    assert!(ask(&start(https, ServeConfig::new()), LAST).contains("\r\nStrict-Transport-Security: max-age=0\r\n"));
+    let here = start(Https::new("localhost:8443", Mixing), ServeConfig::new());
+    let answer = ask(&here, LAST);
+    assert!(answer.starts_with("HTTP/1.1 200 ") && !answer.contains("Strict-Transport-Security"), "{answer}");
+}
+
+#[test]
+fn sends_visitors_without_encryption_to_the_same_page() {
+    let website = website();
+    for (request, location) in [
+        ("GET / HTTP/1.1\r\nHost: example.com\r\n", "https://example.com/"),
+        ("GET /a/b%20c?d=e&f HTTP/1.1\r\nHost: example.com\r\n", "https://example.com/a/b%20c?d=e&f"),
+        // What the visitor claims changes nothing.
+        ("GET /a HTTP/1.1\r\nHost: evil.test\r\nX-Forwarded-Host: evil.test\r\n", "https://example.com/a"),
+        ("GET //evil.test/ HTTP/1.1\r\nHost: evil.test\r\n", "https://example.com//evil.test/"),
+        ("HEAD /@evil.test HTTP/1.1\r\nHost: evil.test\r\n", "https://example.com/@evil.test"),
+        ("POST /save HTTP/1.1\r\nHost: example.com\r\nContent-Length: 0\r\n", "https://example.com/save"),
+    ] {
+        let answer = ask_plainly(&website, &format!("{request}Connection: close\r\n\r\n"));
+        assert!(answer.starts_with("HTTP/1.1 308 Permanent Redirect\r\n"), "{answer}");
+        assert!(answer.contains(&format!("\r\nLocation: {location}\r\n")), "{answer}");
+        // A browser has to ignore it here, and the standard forbids it.
+        assert!(!answer.contains("Strict-Transport-Security") && answer.ends_with("\r\n\r\n"), "{answer}");
+    }
+    for target in ["@evil.test/", "https://evil.test/", "*"] {
+        let answer = ask_plainly(&website, &format!("GET {target} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"));
+        assert!(answer.starts_with("HTTP/1.1 400 ") && !answer.contains("Location"), "{answer}");
+    }
+}
+
+#[test]
+fn a_failed_handshake_ends_only_its_own_connection() {
+    let website = website();
+    for bytes in [&b"GET / HTTP/1.1\r\n\r\n"[..], b"hi", b""] {
+        let mut stream = connect(website.secure);
+        stream.write_all(bytes).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        // Not even an error, because nobody could read it.
+        assert_eq!(rest(stream), b"", "{bytes:?}");
+        assert!(ask(&website, LAST).ends_with("a page"));
+    }
+}
+
+#[test]
+fn a_client_that_says_nothing_holds_up_nobody_and_has_to_go() {
+    let config = ServeConfig { timeout: Duration::from_millis(600), max_connections: 1, ..ServeConfig::new() };
+    let website = start(Https::new("example.com", Mixing), config);
+    let started = Instant::now();
+    let silent = connect(website.secure);
+    thread::sleep(Duration::from_millis(100));
+    // There is room for only one connection, and no way to say so.
+    assert_eq!(rest(connect(website.secure)), b"");
+    assert!(started.elapsed() < Duration::from_millis(500), "it had to wait");
+    assert_eq!(rest(silent), b"");
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(500) && waited < Duration::from_secs(3), "it was cut off after {waited:?}");
+    thread::sleep(Duration::from_millis(100));
+    assert!(ask(&website, LAST).ends_with("a page"));
+
+    // While there is room, others are served at once.
+    let website = self::website();
+    let _silent = [connect(website.secure), connect(website.secure)];
+    let started = Instant::now();
+    assert!(ask(&website, LAST).ends_with("a page"));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn both_servers_stop() {
+    let mut website = website();
+    assert!(ask(&website, LAST).ends_with("a page"));
+    website.stop();
+    thread::sleep(Duration::from_millis(200));
+    TcpStream::connect(website.secure).unwrap_err();
+    TcpStream::connect(website.plain).unwrap_err();
+}

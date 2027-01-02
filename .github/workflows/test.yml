@@ -9,6 +9,17 @@ permissions:
   contents: read
 
 jobs:
+  # Apart from the tests, so that they run too while a library here waits for its
+  # own pull request.
+  pins:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out rattle-framework-axum
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the pinned libraries fit together
+        uses: jtrefry/rattle-framework/.github/actions/pins@6abcb45cec0ce00c3cde805b44c1ed9312b967dd
+
   test:
     runs-on: ubuntu-24.04
     steps:
@@ -18,9 +29,6 @@ jobs:
       - name: Check that we put no copyright notice of our own on anything
         run: |
           if git grep -nIiE 'copyright.*james [t]refry'; then exit 1; fi
-
-      - name: Check that the pinned libraries fit together
-        uses: jtrefry/rattle-framework/.github/actions/pins@6abcb45cec0ce00c3cde805b44c1ed9312b967dd
 
       - name: Check that every sample in the documentation is in a program
         uses: jtrefry/rattle-framework/.github/actions/samples@a929a5139a327f7d38c5b4f2060429bafd141668
@@ -45,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jtrefry/rattle-framework-http
-          ref: 01628c36269b78dacf26c484e9f18e908f5207d4
+          ref: 433e1d78fe9e2a6bb290a3f433db8ee559f8bd2a
           path: rattle-framework-http
 
       - name: Check out rattle-framework-json
@@ -54,6 +62,21 @@ jobs:
           repository: jtrefry/rattle-framework-json
           ref: c0229a67ed20053a33c68236e3fff8296d052341
           path: rattle-framework-json
+
+      # Only examples/secure uses the next two.
+      - name: Check out rattle-framework-crypto
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jtrefry/rattle-framework-crypto
+          ref: 3970217df20f656007779d7294f96ca20e9bcedf
+          path: rattle-framework-crypto
+
+      - name: Check out rattle-framework-tls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jtrefry/rattle-framework-tls
+          ref: 7a28057cb56e95e270dc6648d91896bcfa57a8fd
+          path: rattle-framework-tls
 
       - name: Install Bazelisk
         env:
@@ -79,7 +102,7 @@ jobs:
       - name: Lay out sibling clones
         run: |
           mv rattle-src ../rattle
-          for lib in base http json; do mv "rattle-framework-$lib" ../; done
+          for lib in base crypto http json tls; do mv "rattle-framework-$lib" ../; done
 
       - name: Test
         run: bazel test //... --test_output=errors

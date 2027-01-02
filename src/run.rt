@@ -4,14 +4,16 @@
 
 use std::fmt::Display;
 use std::io;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
 
 use axum_core::shown;
 use base::{log, spawn};
+use http::Accept;
 
-use crate::serve::{serve_until, ServeConfig, Stopping};
+use crate::https::{check_host, Https};
+use crate::serve::{serve_https_until, serve_until, ServeConfig, Stopping};
 use crate::service::Service;
 
 /// Hears `SIGINT` and `SIGTERM`, so the server can stop cleanly.
@@ -54,6 +56,56 @@ pub fn run_until<A: Service>(stop: Stop, service: A, address: SocketAddr, config
     let stopping = Stopping::new();
     stop.tell(stopping.clone());
     serve_until(listener, service, stopping, config)
+}
+
+/// [`run`], for a website that serves `https://` itself, without a proxy.
+///
+/// ```rust
+/// let encryption = Server::from_pem(&certificates, &key)?;
+/// axum::run_https(app, Https::new("example.com", encryption), ServeConfig::new())
+/// ```
+///
+/// `Server` is in `rattle-framework-tls`.
+pub fn run_https<A: Service, E: Accept + 'static>(service: A, https: Https<E>, config: ServeConfig) -> io::Result<()> {
+    run_https_until(Stop::on_signals()?, service, https, config)
+}
+
+/// [`run_https`], for a program that has started threads since it made `stop`.
+pub fn run_https_until<A: Service, E: Accept + 'static>(
+    stop: Stop,
+    service: A,
+    https: Https<E>,
+    config: ServeConfig,
+) -> io::Result<()> {
+    check_host(&https.host)?;
+    let listener = listen(https.address)?;
+    let plain = match https.plain {
+        Some(address) => Some(listen(address)?),
+        None => None,
+    };
+    log(&format!("listening on https://{}", https.host));
+    let stopping = Stopping::new();
+    stop.tell(stopping.clone());
+    serve_https_until(listener, plain, service, https, stopping, config)
+}
+
+/// Listen on `address`. On a computer without IPv6, `[::]` is every IPv4 address.
+fn listen(address: SocketAddr) -> io::Result<TcpListener> {
+    let listener = match TcpListener::bind(address) {
+        // EAFNOSUPPORT and EADDRNOTAVAIL.
+        Err(error) if matches!(error.raw_os_error(), Some(97 | 99)) && address.ip().is_unspecified() => {
+            TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), address.port()))
+        }
+        other => other,
+    };
+    listener.map_err(|error| {
+        let hint = match error.kind() {
+            io::ErrorKind::PermissionDenied => ". A port below 1024 needs the capability CAP_NET_BIND_SERVICE",
+            io::ErrorKind::AddrInUse => ". Another program listens there",
+            _ => "",
+        };
+        io::Error::new(error.kind(), format!("cannot listen on {address}: {error}{hint}"))
+    })
 }
 
 /// What `main` returns for `result`. An error goes to the log.

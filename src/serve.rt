@@ -13,10 +13,11 @@ use axum_core::{
 };
 use base::{log, pause, spawn, Moment};
 use http::{
-    read_request_body, read_request_start, write_response, write_response_head, Buffered, Error, Limits, Method, Request,
-    Response, StatusCode, Wire,
+    read_request_body, read_request_start, write_response, write_response_head, Accept, Buffered, Error, Limits, Method,
+    Request, Response, StatusCode, Wire,
 };
 
+use crate::https::{rule, Https, Onward, Secure};
 use crate::service::Service;
 
 /// Limits and timeouts for [`run`](crate::run).
@@ -40,6 +41,10 @@ pub struct ServeConfig {
 /// How long to wait before the next accept after one that failed, such as when
 /// the system has no room for another connection.
 const TRY_AGAIN: Duration = Duration::from_millis(100);
+
+/// How long a client may take to agree on a key. This is less than for a request,
+/// because nobody types anything meanwhile.
+const AGREE: Duration = Duration::from_secs(10);
 
 /// How long a client may go on sending after its answer.
 const LINGER: Duration = Duration::from_secs(2);
@@ -101,6 +106,8 @@ pub struct Connection {
     config: ServeConfig,
     stopping: Stopping,
     answering: Arc<AtomicUsize>,
+    /// Absent if the connection isn't encrypted.
+    secure: Option<Arc<Secure>>,
     /// Counts this connection while it is open.
     _open: Counted,
 }
@@ -121,6 +128,42 @@ pub fn serve_until<A: Service>(
     service: A,
     stopping: Stopping,
     config: ServeConfig,
+) -> io::Result<()> {
+    serve(listener, service, stopping, config, None)
+}
+
+/// [`serve_until`], for a website that encrypts its connections. Whoever comes to
+/// `plain` is sent to `https://`. This does not look at the addresses in `https`.
+pub fn serve_https_until<A: Service, E: Accept + 'static>(
+    listener: TcpListener,
+    plain: Option<TcpListener>,
+    service: A,
+    https: Https<E>,
+    stopping: Stopping,
+    config: ServeConfig,
+) -> io::Result<()> {
+    let secure = Secure { encryption: Box::leak(Box::new(https.encryption)), rule: rule(&https.host, https.remember) };
+    if let Some(plain) = plain {
+        send_onward(plain, https.host, stopping.clone(), config);
+    }
+    serve(listener, service, stopping, config, Some(Arc::new(secure)))
+}
+
+/// Send the visitors of `plain` to `https://`, on a thread of its own.
+fn send_onward(plain: TcpListener, host: String, stopping: Stopping, config: ServeConfig) {
+    spawn(move || {
+        if let Err(error) = serve(plain, Onward { host }, stopping, config, None) {
+            log(&format!("cannot send visitors to https:// any more: {error}"));
+        }
+    });
+}
+
+fn serve<A: Service>(
+    listener: TcpListener,
+    service: A,
+    stopping: Stopping,
+    config: ServeConfig,
+    secure: Option<Arc<Secure>>,
 ) -> io::Result<()> {
     let wake = wake_address(listener.local_addr()?);
     wake_when_stopping(wake, stopping.clone());
@@ -147,7 +190,10 @@ pub fn serve_until<A: Service>(
         }
         let counted = Counted::new(&open);
         if open.load(Ordering::SeqCst) > config.max_connections {
-            reject_busy(stream, config.timeout);
+            // An encrypted answer would take time that this thread doesn't have.
+            if secure.is_none() {
+                reject_busy(stream, config.timeout);
+            }
             continue;
         }
         A::start(
@@ -158,6 +204,7 @@ pub fn serve_until<A: Service>(
                 config,
                 stopping: stopping.clone(),
                 answering: Arc::clone(&answering),
+                secure: secure.clone(),
                 _open: counted,
             },
         );
@@ -219,9 +266,24 @@ pub fn converse<A: Service>(service: &A, connection: Connection) {
 }
 
 fn answer_all<A: Service>(service: &A, connection: Connection) -> Result<(), Error> {
-    let Connection { stream, peer, config, stopping, answering, _open } = connection;
+    let Connection { stream, peer, config, stopping, answering, secure, _open } = connection;
     stream.set_write_timeout(Some(config.timeout))?;
-    let wire = Wire::new(stream);
+    let mut wire = Wire::new(stream);
+    if let Some(secure) = &secure {
+        wire.finish_within(AGREE.min(config.timeout));
+        wire = match secure.encryption.accept(wire) {
+            Ok(wire) => wire,
+            Err(error) => {
+                // Browsers open connections that they then don't use, and many
+                // programs only look whether somebody listens.
+                if error.kind() == io::ErrorKind::InvalidData {
+                    log(&format!("no encrypted connection with {peer}: {error}"));
+                }
+                return Ok(());
+            }
+        };
+    }
+    let rule = secure.as_ref().and_then(|secure| secure.rule.as_deref());
     let mut writer = wire.writer()?;
     let mut reader = Buffered::new(wire);
     loop {
@@ -264,6 +326,9 @@ fn answer_all<A: Service>(service: &A, connection: Connection) -> Result<(), Err
         keep_alive = keep_alive && line.as_ref().is_some_and(|line| line.unread == 0);
         response.set_header(REQUEST_ID_HEADER, &id);
         response.set_header("Connection", if keep_alive { "keep-alive" } else { "close" });
+        if let Some(rule) = rule {
+            response.set_header("Strict-Transport-Security", rule);
+        }
         log_answer(&about, &response, started);
         if is_head {
             write_response_head(&mut writer, &response)?;

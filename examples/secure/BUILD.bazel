@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Apart from the other examples, because only this one uses rattle-framework-tls. An
+# app that uses `axum` doesn't get that library unless it asks for it.
+rattle_binary(
+    name = "secure",
+    const_eval = True,
+    proofs = ["//:proofs/Lib.antt"],
+    root = "main.rt",
+    specs = [],
+    srcs = ["main.rt"],
+    deps = [
+        "//:axum",
+        "@rattle//library/std",
+        "@rattle_framework_tls//:tls",
+    ],
+)
