@@ -143,19 +143,36 @@ jobs:
           echo "rattle_framework_axum_core latest_version ${core}"
           echo "AXUM_CORE_LATEST=${core}" >> "$GITHUB_ENV"
 
-      - name: Verify axum with Bazel and maraca
+      - name: Build and test axum with Bazel
         run: |
           set -euo pipefail
           bazel build //... --verbose_failures
           bazel test //... --test_output=errors --verbose_failures
-          maraca shake
 
-      - name: Publish the MODULE.bazel version
+      # axum needs this version of axum_core, so maraca.dev has to have that
+      # first. To check axum_core, maraca writes files of its own into core, and
+      # Bazel leaves links there. Without them, core is as it was for axum.
+      - name: Publish axum_core, unless it is listed already
         run: |
           set -euo pipefail
-          if [ "${AXUM_CORE_LATEST}" != "${VERSION}" ]; then
-            (cd core && maraca publish --oidc)
-          else
-            echo "rattle_framework_axum_core is already ${VERSION}; publishing axum only"
+          if [ "${AXUM_CORE_LATEST}" = "${VERSION}" ]; then
+            echo "rattle_framework_axum_core is already ${VERSION}"
+            exit 0
           fi
-          maraca publish --oidc
+          (cd core && maraca publish --oidc)
+          git checkout -q -- core
+          git clean -fdxq core
+          # The answers of maraca.dev can be some seconds old.
+          for _ in $(seq 12); do
+            core=$(curl -fsSL "https://maraca.dev/api/v1/seeds/rattle_framework_axum_core" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest_version",""))') || core=""
+            if [ "${core}" = "${VERSION}" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "maraca.dev does not list rattle_framework_axum_core ${VERSION}"
+          exit 1
+
+      # Before it uploads axum, maraca builds, proves and tests it once more.
+      - name: Publish axum
+        run: maraca publish --oidc
