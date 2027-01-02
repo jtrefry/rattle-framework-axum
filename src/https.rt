@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: MIT
+
+//! Serve `https://` without a proxy.
+
+use std::io;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum_core::{Api, Call};
+use base::spawn;
+use http::{Accept, Response, StatusCode};
+
+use crate::serve::{converse, Connection};
+use crate::service::Service;
+
+/// A website that serves `https://` itself, for [`run_https`](crate::run_https).
+///
+/// Visitors come to port 443. Those who come to port 80, because they typed or
+/// followed an address with `http://`, are sent to the one with `https://`. You can
+/// change each field.
+pub struct Https<E> {
+    /// What people type into the browser after `https://`: a name such as
+    /// `example.com`, or `localhost:8443` if the port is not 443.
+    pub host: String,
+    /// Encrypts each connection: a `Server` of `rattle-framework-tls`.
+    pub encryption: E,
+    /// Where to listen for `https://`.
+    pub address: SocketAddr,
+    /// Where to listen for `http://`, to send those visitors on. `None` if another
+    /// program does that, or nobody.
+    pub plain: Option<SocketAddr>,
+    /// For how long a browser that has been here uses only `https://` for this host.
+    /// Without this, somebody in between could keep a visitor who follows an old link
+    /// on a connection that is not encrypted. The time starts again with each answer.
+    /// Zero makes browsers forget it.
+    ///
+    /// This is the header `Strict-Transport-Security`. `localhost` does not send it,
+    /// because it would count for every other server on the same computer.
+    pub remember: Duration,
+}
+
+impl<E: Accept + 'static> Https<E> {
+    /// Ports 443 and 80 of every address of this computer. Browsers remember to use
+    /// `https://` for 30 days.
+    pub fn new(host: &str, encryption: E) -> Https<E> {
+        let every = |port| SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port);
+        Https {
+            host: host.to_string(),
+            encryption,
+            address: every(443),
+            plain: Some(every(80)),
+            remember: Duration::from_secs(30 * 24 * 60 * 60),
+        }
+    }
+}
+
+/// How a server encrypts its connections.
+pub(crate) struct Secure {
+    /// It stays until the program ends.
+    pub encryption: &'static dyn Accept,
+    /// What every answer says about [`Https::remember`].
+    pub rule: Option<String>,
+}
+
+/// The value of `Strict-Transport-Security` for a website. `None` if it is on the
+/// computer of its visitor.
+pub(crate) fn rule(host: &str, remember: Duration) -> Option<String> {
+    let name = host.split(':').next().unwrap_or("");
+    let is_here = name == "localhost" || name.ends_with(".localhost");
+    (!is_here).then(|| format!("max-age={}", remember.as_secs()))
+}
+
+/// Refuse a host that is more than a name and a port, such as one with `https://`.
+pub(crate) fn check_host(host: &str) -> io::Result<()> {
+    let fits = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']');
+    if !host.is_empty() && host.bytes().all(fits) {
+        return Ok(());
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "the host of Https is only a name, such as example.com"))
+}
+
+/// Sends the visitors of `http://` to the same page with `https://`.
+pub(crate) struct Onward {
+    pub host: String,
+}
+
+impl Service for Onward {
+    fn answer(&self, call: &mut Call) -> Response {
+        let mut response = Response::new(StatusCode::PERMANENT_REDIRECT, Vec::new());
+        // The path starts with `/`, so nobody can add to the host.
+        response.set_header("Location", &format!("https://{}{}", self.host, call.request().uri().as_target()));
+        response
+    }
+
+    fn describe(_api: &mut Api) {}
+
+    fn start(service: Arc<Onward>, connection: Connection) {
+        spawn(move || converse(service.as_ref(), connection));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_is_a_name_and_maybe_a_port() {
+        for host in ["example.com", "localhost:8443", "192.0.2.1", "[2001:db8::1]:443", "xn--bcher-kva.example"] {
+            check_host(host).unwrap();
+        }
+        for host in ["", "https://example.com", "example.com/", "a b", "example.com\r\nX: y", "me@example.com", "b\u{fc}cher.example"] {
+            check_host(host).unwrap_err();
+        }
+    }
+
+    #[test]
+    fn a_website_on_this_computer_sets_no_rule_for_others() {
+        let day = Duration::from_secs(86_400);
+        for host in ["localhost", "localhost:8443", "app.localhost:8443"] {
+            assert_eq!(rule(host, day), None, "{host}");
+        }
+        for host in ["example.com", "localhost.example.com:8443", "notlocalhost"] {
+            assert_eq!(rule(host, day).as_deref(), Some("max-age=86400"), "{host}");
+        }
+        assert_eq!(rule("example.com", Duration::ZERO).as_deref(), Some("max-age=0"));
+    }
+}
